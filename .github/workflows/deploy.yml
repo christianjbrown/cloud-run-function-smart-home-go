@@ -103,6 +103,9 @@ jobs:
           max_instance_count: 1
           service_timeout: '60s'
           ingress_settings: 'ALLOW_ALL'
+          # The upload has no usable .git (see .gcloudignore), and go build fails trying to stamp
+          # version control details into the binary unless it is told not to.
+          build_environment_variables: 'GOFLAGS=-buildvcs=false'
           environment_variables: 'USE_CACHE_TTL=3600,USE_CACHE_BUT_REQUEST_TTL=3600,USE_CACHE_IF_ERROR_TTL=3600,REQUIRED_HEADER_KEY=X-Request-Auth,REQUIRED_ORIGIN=${{ vars.REQUIRED_ORIGIN }},ALLOW_LOCAL_ORIGINS=true,SURROGATE_KEY=${{ vars.GCP_CLOUD_FUNCTION_ENDPOINT }}'
           secrets: |-
             CHRISTIANBROWN_DATABASE_DSN=projects/${{ vars.GCP_PROJECT_ID }}/secrets/CHRISTIANBROWN_DATABASE_DSN/versions/latest
