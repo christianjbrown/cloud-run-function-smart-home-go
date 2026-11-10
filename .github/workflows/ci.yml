@@ -30,6 +30,7 @@ jobs:
           go-version-file: go.mod
 
       # gofmt, go vet, staticcheck, govulncheck, then the tests with the race detector and a
-      # 100% statement coverage floor. The same target the pre-push hook runs.
+      # 100% statement coverage floor, all built from vendor/. The pre-push hook runs these too,
+      # plus the vendor drift check that needs access to the private modules.
       - name: Check
-        run: make check
+        run: make ci

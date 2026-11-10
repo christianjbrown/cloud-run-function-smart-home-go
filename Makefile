@@ -1,13 +1,18 @@
-# One entry point for every check. CI runs `make check`, and so does .githooks/pre-push.
+# `make check` is everything, and .githooks/pre-push runs it. CI runs `make ci`: the same checks
+# minus vendor-check, which has to download the private christianjbrown modules and so needs
+# credentials CI does not have. CI builds from vendor/, and Go refuses a vendor/ that does not
+# match go.mod, so a forgotten `go mod vendor` still fails there.
 COVERAGE_PROFILE := cover.out
 REQUIRED_COVERAGE := 100.0%
 GO_FILES = $(shell find . -name '*.go' -not -path './vendor/*')
 # cmd/local only builds with this tag, so vet and staticcheck pass it to look at it too.
 LOCAL_TAG := local
 
-.PHONY: check fmt vet lint vuln vendor-check test coverage start
+.PHONY: check ci fmt vet lint vuln vendor-check test coverage start
 
-check: fmt vendor-check vet lint vuln coverage
+check: vendor-check ci
+
+ci: fmt vet lint vuln coverage
 
 fmt:
 	@unformatted="$$(gofmt -l $(GO_FILES))"; \
