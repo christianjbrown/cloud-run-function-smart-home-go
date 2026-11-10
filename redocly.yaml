@@ -1,0 +1,19 @@
+# Dev-only Redocly config for the OpenAPI docs tooling (see the docs:* scripts in
+# package.json). Not part of the Go runtime or the GCP deploy (excluded via .gcloudignore).
+#
+# openapi.yaml is written by hand, and contract_test.go checks the function's real responses
+# against it. It is deliberately minimal: a single, header-gated endpoint. The opinionated
+# governance rules below don't apply to that shape, so they're relaxed here.
+extends:
+  - recommended
+rules:
+  no-empty-servers: off  # the server is declared per-operation (servers: [{ url: / }])
+  security-defined: off  # auth is request-header gating (401), not an OpenAPI security scheme
+  info-license: off      # the licence lives in LICENSE, not in the spec
+
+# Redoc rendering options for the published docs site: expand the 200 response and
+# its JSON sample by default so the happy-path payload is visible without clicking.
+theme:
+  openapi:
+    expandResponses: '200'
+    jsonSampleExpandLevel: all

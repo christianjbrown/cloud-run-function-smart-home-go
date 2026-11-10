@@ -1,0 +1,15 @@
+.git/
+.github/
+.githooks/
+.gitignore
+.gcloudignore
+.idea/
+.local.env
+cover.out
+*_test.go
+node_modules/
+package.json
+package-lock.json
+redocly.yaml
+openapi.html
+_site/

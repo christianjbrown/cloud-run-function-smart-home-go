@@ -1,0 +1,64 @@
+openapi: 3.0.0
+info:
+  title: 'Cloud Run function envelopes'
+  description: 'The JSON envelopes every function built on cloud-run-function-lib-go returns. A function copies these two schemas into its own spec.'
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    ErrorEnvelope:
+      description: 'The complete JSON error envelope returned by every consuming function for a failed request (an authorization failure or an unhandled error). Identical for every function.'
+      required:
+        - success
+        - timestamp_unix
+        - timestamp_iso8601
+        - version
+        - error
+      properties:
+        success:
+          description: 'Always false for an error response.'
+          type: boolean
+          enum:
+            - false
+        timestamp_unix:
+          description: 'When the response was generated (Unix seconds).'
+          type: integer
+        timestamp_iso8601:
+          description: 'When the response was generated (ISO 8601).'
+          type: string
+          format: date-time
+        version:
+          description: 'The Cloud Run revision that produced the response.'
+          type: string
+        error:
+          description: 'A human-readable description of what went wrong.'
+          type: string
+      type: object
+      additionalProperties: false
+    SuccessEnvelope:
+      description: 'The shared base of the JSON success envelope returned by every consuming function. The `data` property is a generic, untyped payload placeholder, and a function tightens it to its own object or array schema by composing this base with `allOf`, e.g. `allOf: [{$ref: "#/components/schemas/SuccessEnvelope"}, {properties: {data: {$ref: "#/components/schemas/YourData"}}}]`. It is omitted from `required` because a function with an empty payload emits no `data` key at all.'
+      required:
+        - success
+        - timestamp_unix
+        - timestamp_iso8601
+        - version
+      properties:
+        success:
+          description: 'Always true for a success response.'
+          type: boolean
+          enum:
+            - true
+        timestamp_unix:
+          description: 'When the response was generated (Unix seconds).'
+          type: integer
+        timestamp_iso8601:
+          description: 'When the response was generated (ISO 8601).'
+          type: string
+          format: date-time
+        version:
+          description: 'The Cloud Run revision that produced the response.'
+          type: string
+        data:
+          description: 'The function-specific payload (object or array). Each function overrides this via `allOf` with its own data schema.'
+      type: object
+      additionalProperties: false
