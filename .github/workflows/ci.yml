@@ -31,6 +31,6 @@ jobs:
 
       # gofmt, go vet, staticcheck, govulncheck, then the tests with the race detector and a
       # 100% statement coverage floor, all built from vendor/. The pre-push hook runs these too,
-      # plus the vendor drift check that needs access to the private modules.
+      # plus the vendor drift check, which downloads every module again.
       - name: Check
         run: make ci

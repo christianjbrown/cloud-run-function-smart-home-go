@@ -29,7 +29,8 @@ env:
 jobs:
   changes:
     name: 'Check CI passed and what changed'
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') }}
+    # A fork has none of the GCP variables, so it skips the deploy instead of failing it.
+    if: ${{ vars.GCP_PROJECT_ID != '' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')) }}
     runs-on: 'ubuntu-latest'
     permissions:
       contents: 'read'
