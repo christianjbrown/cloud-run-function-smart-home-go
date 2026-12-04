@@ -14,6 +14,7 @@ import (
 	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/bundle"
 	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/climatehistory"
 	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/config"
+	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/historyrange"
 	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/indoor"
 	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/routing"
 )
@@ -42,11 +43,12 @@ func Routes() climatehistory.MapRouteRegistry {
 	}
 }
 
-// Readers are the three things the function reads from the database.
+// Readers are the things the function reads from the database.
 type Readers struct {
 	Sensors database.SensorLister
 	Weather database.CurrentWeatherReader
 	History database.ClimateHistoryReader
+	Slices  database.ClimateSliceReader
 }
 
 // NewHandler builds the function from the environment. When it cannot be built, every request
@@ -73,6 +75,7 @@ func NewHandler(env cloudrunfunction.Env, errorLog io.Writer) http.Handler {
 		Sensors: database.NewSQLSensorLister(db),
 		Weather: database.NewSQLCurrentWeatherReader(db),
 		History: database.NewDefaultClimateHistoryReader(db),
+		Slices:  database.NewDefaultClimateSliceReader(db),
 	}
 
 	handler, err := NewSmartHomeHandler(settings, readers, cloudrunfunction.SystemClock{}, errorLog)
@@ -103,6 +106,15 @@ func NewSmartHomeHandler(settings config.Config, readers Readers, clock cloudrun
 		database.TableMetOfficeWeather,
 	)
 
+	historyRange := historyrange.NewDataProvider(
+		readers.Slices,
+		historyrange.NewPathWindowParser(settings.Range.MaxSpan),
+		historyrange.NewCappedSlicePlanner(settings.Range.RawMaxSpan, settings.Range.MaxSlices),
+		climatehistory.TwoDecimalRounder{},
+		database.TableSmartThingsClimate,
+		database.TableMetOfficeWeather,
+	)
+
 	page := bundle.NewProvider(
 		indoor.NewSensorReader(readers.Sensors, clock, settings.IndoorStaleAfter),
 		readers.Weather,
@@ -120,7 +132,7 @@ func NewSmartHomeHandler(settings config.Config, readers Readers, clock cloudrun
 	)
 
 	return cloudrunfunction.NewCloudRunFunction(
-		routing.NewPathRouter(page, history, settings.ServiceName),
+		routing.NewPathRouter(page, history, historyRange, settings.ServiceName),
 		settings.Function,
 		cloudrunfunction.HeaderRequestAuthorizer{},
 		responder,

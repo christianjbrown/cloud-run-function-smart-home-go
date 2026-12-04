@@ -54,3 +54,43 @@ func TestTransformRefusesBadSeconds(t *testing.T) {
 		}
 	}
 }
+
+func TestTransformUsesTheRangeDefaults(t *testing.T) {
+	config, err := transform(cloudrunfunction.Env{EnvDatabaseDSN: "dsn", cloudrunfunction.EnvKRevision: "rev"})
+	want := RangeConfig{MaxSpan: DefaultRangeMax, RawMaxSpan: DefaultRangeRawMax, MaxSlices: DefaultRangeMaxSlices}
+	if err != nil || config.Range != want {
+		t.Fatalf("got %+v %v", config.Range, err)
+	}
+}
+
+func TestTransformReadsTheRangeSettings(t *testing.T) {
+	config, err := transform(cloudrunfunction.Env{
+		EnvDatabaseDSN:                "dsn",
+		cloudrunfunction.EnvKRevision: "rev",
+		EnvRangeMaxSeconds:            "86400",
+		EnvRangeRawMaxSeconds:         "3600",
+		EnvRangeMaxSlices:             "50",
+	})
+	want := RangeConfig{MaxSpan: 24 * time.Hour, RawMaxSpan: time.Hour, MaxSlices: 50}
+	if err != nil || config.Range != want {
+		t.Fatalf("got %+v %v", config.Range, err)
+	}
+}
+
+func TestTransformRefusesBadRangeSettings(t *testing.T) {
+	for key, message := range map[string]string{
+		EnvRangeMaxSeconds:    `HISTORY_RANGE_MAX_SECONDS is not a positive whole number of seconds: "0"`,
+		EnvRangeRawMaxSeconds: `HISTORY_RANGE_RAW_MAX_SECONDS is not a positive whole number of seconds: "0"`,
+		EnvRangeMaxSlices:     `HISTORY_RANGE_MAX_SLICES is not a positive whole number: "0"`,
+	} {
+		_, err := transform(cloudrunfunction.Env{EnvDatabaseDSN: "dsn", cloudrunfunction.EnvKRevision: "rev", key: "0"})
+		if err == nil || err.Error() != message {
+			t.Errorf("%s: got %v", key, err)
+		}
+	}
+
+	_, err := transform(cloudrunfunction.Env{EnvDatabaseDSN: "dsn", cloudrunfunction.EnvKRevision: "rev", EnvRangeMaxSlices: "many"})
+	if err == nil || err.Error() != `HISTORY_RANGE_MAX_SLICES is not a positive whole number: "many"` {
+		t.Fatalf("got %v", err)
+	}
+}

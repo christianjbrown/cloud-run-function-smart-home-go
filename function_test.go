@@ -63,6 +63,22 @@ func (r stubReader) Read(_ context.Context, table string, _ database.Resolution,
 	return r.buckets[table], r.err
 }
 
+type stubSliceReader struct {
+	slices map[string][]database.ClimateSlice
+	err    error
+}
+
+func (r stubSliceReader) ReadSlices(_ context.Context, table string, _ int, _ time.Time, _ time.Time) ([]database.ClimateSlice, error) {
+	return r.slices[table], r.err
+}
+
+func sampleSliceReader() stubSliceReader {
+	return stubSliceReader{slices: map[string][]database.ClimateSlice{
+		database.TableSmartThingsClimate: {{Start: 1784566993, MinTemperature: floatPointer(21.4), MaxTemperature: floatPointer(21.4), MinHumidity: floatPointer(58), MaxHumidity: floatPointer(58)}},
+		database.TableMetOfficeWeather:   {{Start: 1784567044, MinTemperature: floatPointer(12.3), MaxTemperature: floatPointer(12.3)}},
+	}}
+}
+
 func floatPointer(value float64) *float64 {
 	return &value
 }
@@ -77,6 +93,7 @@ func testConfig() config.Config {
 	return config.Config{
 		IndoorStaleAfter:   24 * time.Hour,
 		BundleHistoryRoute: config.DefaultBundleHistoryRoute,
+		Range:              config.RangeConfig{MaxSpan: config.DefaultRangeMax, RawMaxSpan: config.DefaultRangeRawMax, MaxSlices: config.DefaultRangeMaxSlices},
 		ServiceName:        "get-smart-home",
 		Function: cloudrunfunction.FunctionConfig{
 			KRevision:           "get-smart-home-00001-abc",
@@ -98,6 +115,7 @@ func sampleReaders(history database.ClimateHistoryReader) Readers {
 		Sensors: stubSensors{sensors: []database.Sensor{{DeviceID: "1", Label: &label, Room: &room, Temperature: &temperature, TemperatureAt: &temperatureAt}}},
 		Weather: stubWeather{weather: &database.CurrentWeather{Payload: json.RawMessage(`{"temp":12.3,"humidity":81}`), RecordedAt: &recordedAt}},
 		History: history,
+		Slices:  sampleSliceReader(),
 	}
 }
 
@@ -236,6 +254,20 @@ func TestBundleResponse(t *testing.T) {
 `
 	if recorder.Code != http.StatusOK || recorder.Body.String() != want {
 		t.Fatalf("got %d %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestRangeResponse(t *testing.T) {
+	recorder := get(handlerFor(t, sampleReaders(sampleReader()), os.Stderr), "/get-smart-home/history/range/1784563200/1784649600", true)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("got %d %s", recorder.Code, recorder.Body.String())
+	}
+
+	data := decode(t, recorder)[cloudrunfunction.ResponseKeyData].(map[string]any)
+	points := data["points"].([]any)
+	if data["sliceSeconds"] != float64(0) || len(points) != 2 ||
+		points[0].(map[string]any)["insideMaxTemp"] != 21.4 || points[1].(map[string]any)["outsideMinTemp"] != 12.3 {
+		t.Fatalf("got %s", recorder.Body.String())
 	}
 }
 
@@ -383,7 +415,13 @@ func TestResponsesMatchTheSpec(t *testing.T) {
 	assertMatchesSpec(t, document, "/history/daily-1-month", get(handlerFor(t, sampleReaders(stubReader{err: errors.New("down")}), os.Stderr), "/history/daily-1-month", true))
 
 	assertMatchesSpec(t, document, "/", get(handler, "/", true))
-	assertMatchesSpec(t, document, "/", get(handlerFor(t, Readers{Sensors: stubSensors{}, Weather: stubWeather{}, History: stubReader{}}, os.Stderr), "/", true))
+	assertMatchesSpec(t, document, "/", get(handlerFor(t, Readers{Sensors: stubSensors{}, Weather: stubWeather{}, History: stubReader{}, Slices: stubSliceReader{}}, os.Stderr), "/", true))
+
+	rangePath := "/history/range/1784563200/1784649600"
+	assertMatchesSpec(t, document, rangePath, get(handler, rangePath, true))
+	assertMatchesSpec(t, document, rangePath, get(handlerFor(t, Readers{Sensors: stubSensors{}, Weather: stubWeather{}, History: stubReader{}, Slices: stubSliceReader{}}, os.Stderr), rangePath, true))
+	assertMatchesSpec(t, document, rangePath, get(handlerFor(t, Readers{Sensors: stubSensors{}, Weather: stubWeather{}, History: stubReader{}, Slices: stubSliceReader{err: errors.New("down")}}, os.Stderr), rangePath, true))
+	assertMatchesSpec(t, document, "/history/range/1784563201/1784649600", get(handler, "/history/range/1784563201/1784649600", true))
 
 	badRoute := get(handler, "/history/weekly", true)
 	if badRoute.Code != http.StatusBadRequest || decode(t, badRoute)[cloudrunfunction.ResponseKeyError] != climatehistory.ErrorInvalidPath {

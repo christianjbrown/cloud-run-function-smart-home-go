@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/christianjbrown/christianbrown-database-go/actions/workflows/ci.yml/badge.svg)](https://github.com/christianjbrown/christianbrown-database-go/actions/workflows/ci.yml) ![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)
 
-Reads the shared `christianbrown` MySQL schema: the climate history the SmartThings and Met Office functions keep appending to, each sensor's latest reading, and the current weather. It's the Go twin of the read side of `christianbrown-database-orm-php`, minus the ORM, because Go is happier with plain `database/sql` 🙂
+Reads the shared `christianbrown` MySQL schema: the climate history the SmartThings and Met Office functions keep appending to, each sensor's latest reading, and the current weather. It's the Go twin of the read side of [christianbrown-database-orm-php](https://github.com/christianjbrown/christianbrown-database-orm-php), minus the ORM, because Go is happier with plain `database/sql` 🙂
 
 ## 🚀 Using it
 
@@ -18,6 +18,16 @@ buckets, err := reader.Read(ctx, database.TableMetOfficeWeather, database.Resolu
 
 Each `ClimateBucket` has the date (and hour, when hourly) plus the min and max temperature and humidity in it. Any of those can be `nil` when a bucket had nothing to report.
 
+Want any window at all? `ClimateSliceReader` reads every reading in it, or groups it into equal slices of time:
+
+```go
+slices := database.NewDefaultClimateSliceReader(db)
+everyReading, err := slices.ReadSlices(ctx, database.TableSmartThingsClimate, database.RawSlices, start, end)
+threeHourly, err := slices.ReadSlices(ctx, database.TableSmartThingsClimate, 3*60*60, start, end)
+```
+
+Each `ClimateSlice` starts at a Unix time and carries the min and max in that slice. A raw reading is a slice of one, so its min and max are the same number. Slices count from the epoch, so a day-long slice starts at midnight UTC.
+
 ## 🔌 The DSN
 
 It takes the same Doctrine-style URL the PHP side uses, so both read one secret:
@@ -32,10 +42,15 @@ A `unix_socket` wins over the host (that's how Cloud Run reaches Cloud SQL). Wit
 
 - `TableSmartThingsClimate`, `TableMetOfficeWeather`, `TableSmartThingsSensors` and `TableMetOfficeCurrent`: the table names, kept in exactly one place.
 - `DailyClimateQueryBuilder` and `HourlyClimateQueryBuilder`: one grouped `MIN`/`MAX` query per table, covered by the `(recorded_at, temperature, humidity)` index.
+- `RawSliceQueryBuilder` and `GroupedSliceQueryBuilder`: every reading in a window, or its `MIN`/`MAX` per slice, on the same index.
 - `PatternTableNameValidator`: a table name goes into SQL, so it's letters, digits and underscores or nothing.
-- `SQLClimateQueryRunner`: runs it and scans the rows.
+- `SQLClimateQueryRunner` and `SQLSliceQueryRunner`: run them and scan the rows.
 - `SQLSensorLister`: every sensor's latest temperature and humidity from `smartthings_sensors`, with when each came in.
 - `SQLCurrentWeatherReader`: the one `met_office_current` row the weather poller keeps overwriting, payload untouched, or `nil` before it has run.
+
+## 🏠 Who uses it
+
+[cloud-run-function-smart-home-go](https://github.com/christianjbrown/cloud-run-function-smart-home-go), the one request behind a smart home page.
 
 ## 🧪 Checks
 
