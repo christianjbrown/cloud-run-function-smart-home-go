@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 # Merges can arrive in bursts, and two pushes seconds apart start two deploys
-# that race: on the PHP twin the second took a 409 `unable to queue the
+# that race: on the PHP functions the second took a 409 `unable to queue the
 # operation` from the functions API while the first was still in flight, and
 # failed without deploying anything.
 # Queueing them removes the race. Deliberately not cancel-in-progress:
@@ -22,6 +22,9 @@ on:
 concurrency:
   group: 'deploy'
   cancel-in-progress: false
+
+env:
+  GCP_REGION: 'europe-west1'
 
 jobs:
   changes:
@@ -85,7 +88,7 @@ jobs:
         id: 'previous'
         run: |
           revision="$(gcloud run services describe "${{ vars.GCP_CLOUD_FUNCTION_ENDPOINT }}" \
-            --region='europe-west2' \
+            --region="$GCP_REGION" \
             --format='value(status.traffic[0].revisionName)' 2>/dev/null || true)"
           echo "Serving before deploy: ${revision:-none}"
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
@@ -97,7 +100,7 @@ jobs:
           name: '${{ vars.GCP_CLOUD_FUNCTION_ENDPOINT }}'
           runtime: 'go127'
           entry_point: 'Run'
-          region: 'europe-west2'
+          region: '${{ env.GCP_REGION }}'
           memory: '128Mi'
           min_instance_count: 0
           max_instance_count: 1
@@ -106,7 +109,7 @@ jobs:
           # The upload has no usable .git (see .gcloudignore), and go build fails trying to stamp
           # version control details into the binary unless it is told not to.
           build_environment_variables: 'GOFLAGS=-buildvcs=false'
-          environment_variables: 'USE_CACHE_TTL=3600,USE_CACHE_BUT_REQUEST_TTL=3600,USE_CACHE_IF_ERROR_TTL=3600,REQUIRED_HEADER_KEY=X-Request-Auth,REQUIRED_ORIGIN=${{ vars.REQUIRED_ORIGIN }},ALLOW_LOCAL_ORIGINS=true,SURROGATE_KEY=${{ vars.GCP_CLOUD_FUNCTION_ENDPOINT }}'
+          environment_variables: 'USE_CACHE_TTL=300,USE_CACHE_BUT_REQUEST_TTL=300,USE_CACHE_IF_ERROR_TTL=3600,REQUIRED_HEADER_KEY=X-Request-Auth,REQUIRED_ORIGIN=${{ vars.REQUIRED_ORIGIN }},ALLOW_LOCAL_ORIGINS=true,SURROGATE_KEY=${{ vars.GCP_CLOUD_FUNCTION_ENDPOINT }}'
           secrets: |-
             CHRISTIANBROWN_DATABASE_DSN=projects/${{ vars.GCP_PROJECT_ID }}/secrets/CHRISTIANBROWN_DATABASE_DSN/versions/latest
             REQUIRED_HEADER_VALUE=projects/${{ vars.GCP_PROJECT_ID }}/secrets/FASTLY_REQUIRED_HEADER_VALUE/versions/latest
@@ -117,7 +120,7 @@ jobs:
       - name: 'Allow unauthenticated invocations'
         run: |
           gcloud run services add-iam-policy-binding "${{ vars.GCP_CLOUD_FUNCTION_ENDPOINT }}" \
-            --region='europe-west2' \
+            --region="$GCP_REGION" \
             --member='allUsers' \
             --role='roles/run.invoker'
 
@@ -125,20 +128,20 @@ jobs:
       # over the /cloudsql unix socket named in CHRISTIANBROWN_DATABASE_DSN. The attachment is a
       # property of the Cloud Run service that deploy-cloud-functions leaves alone, so every
       # revision inherits it once it is there. Re-setting it on every deploy costs a second
-      # revision and a second traffic shift, which is how the PHP twin's smoke test once landed in
+      # revision and a second traffic shift, which is how the PHP history function's smoke test once landed in
       # the gap and took a 500, so this only attaches it when it is missing: on the first deploy.
       # The runtime service account needs roles/cloudsql.client on the instance's project.
       - name: 'Attach Cloud SQL if it is not attached yet'
         run: |
           attached="$(gcloud run services describe "${{ vars.GCP_CLOUD_FUNCTION_ENDPOINT }}" \
-            --region='europe-west2' \
+            --region="$GCP_REGION" \
             --format='value(spec.template.metadata.annotations."run.googleapis.com/cloudsql-instances")')"
           if [ "$attached" = "${{ vars.GCP_CLOUD_SQL_INSTANCE }}" ]; then
             echo "Cloud SQL already attached: $attached"
             exit 0
           fi
           gcloud run services update "${{ vars.GCP_CLOUD_FUNCTION_ENDPOINT }}" \
-            --region='europe-west2' \
+            --region="$GCP_REGION" \
             --set-cloudsql-instances='${{ vars.GCP_CLOUD_SQL_INSTANCE }}'
 
       # Smoke test the new revision against Cloud Run directly, not through the
@@ -164,7 +167,7 @@ jobs:
           curl --fail-with-body --silent --show-error \
             --retry 5 --retry-all-errors --retry-delay 5 \
             -H "X-Request-Auth: $REQUIRED_HEADER_VALUE" \
-            "${{ steps.deploy.outputs.url }}/daily-1-month"
+            "${{ steps.deploy.outputs.url }}/"
 
       # Bust the Fastly edge cache so the new revision is served immediately.
       # Surrogate-key purge: the function emits `Surrogate-Key: <endpoint>` on
@@ -184,6 +187,6 @@ jobs:
         if: ${{ failure() && steps.smoke.outcome == 'failure' && steps.previous.outputs.revision != '' }}
         run: |
           gcloud run services update-traffic "${{ vars.GCP_CLOUD_FUNCTION_ENDPOINT }}" \
-            --region='europe-west2' \
+            --region="$GCP_REGION" \
             --to-revisions="${{ steps.previous.outputs.revision }}=100"
           echo "::error::The smoke test failed, so traffic is back on ${{ steps.previous.outputs.revision }}"

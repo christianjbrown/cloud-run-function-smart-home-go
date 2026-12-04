@@ -1,20 +1,29 @@
-// Package historicalclimatedata is the get-historical-climate-data Cloud Run function: per-day or
-// per-hour inside and outside temperature and humidity extremes over a lookback window.
-package historicalclimatedata
+// Package smarthome is the get-smart-home Cloud Run function: everything the smart home page shows,
+// read from the database in one request, plus each view of the climate history chart.
+package smarthome
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 
 	"github.com/GoogleCloudPlatform/functions-framework-go/functions"
 	database "github.com/christianjbrown/christianbrown-database-go"
-	"github.com/christianjbrown/cloud-run-function-historical-climate-data-go/internal/climatehistory"
 	cloudrunfunction "github.com/christianjbrown/cloud-run-function-lib-go"
+	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/bundle"
+	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/climatehistory"
+	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/config"
+	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/indoor"
+	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/routing"
 )
 
-// EntryPoint is the name the deploy's entry_point points at.
-const EntryPoint = "Run"
+const (
+	// EntryPoint is the name the deploy's entry_point points at.
+	EntryPoint = "Run"
+
+	errorUnknownBundleRouteFormat = "%s %q is not a history route"
+)
 
 func init() {
 	functions.HTTP(EntryPoint, NewHandler(cloudrunfunction.NewEnv(os.Environ()), os.Stderr).ServeHTTP)
@@ -33,41 +42,76 @@ func Routes() climatehistory.MapRouteRegistry {
 	}
 }
 
+// Readers are the three things the function reads from the database.
+type Readers struct {
+	Sensors database.SensorLister
+	Weather database.CurrentWeatherReader
+	History database.ClimateHistoryReader
+}
+
 // NewHandler builds the function from the environment. When it cannot be built, every request
 // gets the JSON error envelope and the reason goes to errorLog.
 func NewHandler(env cloudrunfunction.Env, errorLog io.Writer) http.Handler {
 	logger := cloudrunfunction.NewWriterErrorLogger(errorLog)
 	responder := cloudrunfunction.NewDefaultResponder()
 
-	config, err := climatehistory.NewConfigTransformer(cloudrunfunction.NewDefaultConfigTransformer()).Transform(env)
+	settings, err := config.NewTransformer(cloudrunfunction.NewDefaultConfigTransformer()).Transform(env)
 	if err != nil {
 		logger.Log(err)
 
 		return cloudrunfunction.NewStartupFailureHandler(responder, nil)
 	}
 
-	db, err := database.OpenDoctrineDSN(database.DoctrineDSNConverter{}, config.DatabaseDSN)
+	db, err := database.OpenDoctrineDSN(database.DoctrineDSNConverter{}, settings.DatabaseDSN)
 	if err != nil {
 		logger.Log(err)
 
-		return cloudrunfunction.NewStartupFailureHandler(responder, &config.Function)
+		return cloudrunfunction.NewStartupFailureHandler(responder, &settings.Function)
 	}
 
-	return NewClimateHandler(config.Function, database.NewDefaultClimateHistoryReader(db), cloudrunfunction.SystemClock{}, errorLog)
+	readers := Readers{
+		Sensors: database.NewSQLSensorLister(db),
+		Weather: database.NewSQLCurrentWeatherReader(db),
+		History: database.NewDefaultClimateHistoryReader(db),
+	}
+
+	handler, err := NewSmartHomeHandler(settings, readers, cloudrunfunction.SystemClock{}, errorLog)
+	if err != nil {
+		logger.Log(err)
+
+		return cloudrunfunction.NewStartupFailureHandler(responder, &settings.Function)
+	}
+
+	return handler
 }
 
-// NewClimateHandler wires the function around a reader and a clock.
-func NewClimateHandler(config cloudrunfunction.FunctionConfig, reader database.ClimateHistoryReader, clock cloudrunfunction.Clock, errorLog io.Writer) http.Handler {
-	provider := climatehistory.NewDataProvider(
-		reader,
-		climatehistory.NewRoutePathParser(Routes()),
+// NewSmartHomeHandler wires the function around its readers and a clock. It fails when the
+// configured bundle history route is not one of the routes.
+func NewSmartHomeHandler(settings config.Config, readers Readers, clock cloudrunfunction.Clock, errorLog io.Writer) (http.Handler, error) {
+	routes := Routes()
+	bundleQuery, found := routes.Find(settings.BundleHistoryRoute)
+	if !found {
+		return nil, fmt.Errorf(errorUnknownBundleRouteFormat, config.EnvBundleHistoryRoute, settings.BundleHistoryRoute)
+	}
+
+	history := climatehistory.NewDataProvider(
+		readers.History,
+		climatehistory.NewRoutePathParser(routes),
 		climatehistory.NewKeyedOutputTransformer(climatehistory.DateHourKeyGenerator{}, climatehistory.TwoDecimalRounder{}),
 		clock,
 		database.TableSmartThingsClimate,
 		database.TableMetOfficeWeather,
 	)
 
-	// One clock for the window and the envelope's timestamps, as PHP's NativeClock was.
+	page := bundle.NewProvider(
+		indoor.NewSensorReader(readers.Sensors, clock, settings.IndoorStaleAfter),
+		readers.Weather,
+		history,
+		settings.BundleHistoryRoute,
+		bundleQuery,
+	)
+
+	// One clock for the window, the staleness and the envelope's timestamps.
 	responder := cloudrunfunction.NewJSONResponder(
 		cloudrunfunction.EnvelopeBodyBuilder{},
 		cloudrunfunction.NewOriginCORSHeaderBuilder(cloudrunfunction.LocalAllowOriginResolver{}),
@@ -75,5 +119,11 @@ func NewClimateHandler(config cloudrunfunction.FunctionConfig, reader database.C
 		clock,
 	)
 
-	return cloudrunfunction.NewCloudRunFunction(provider, config, cloudrunfunction.HeaderRequestAuthorizer{}, responder, cloudrunfunction.NewWriterErrorLogger(errorLog))
+	return cloudrunfunction.NewCloudRunFunction(
+		routing.NewPathRouter(page, history, settings.ServiceName),
+		settings.Function,
+		cloudrunfunction.HeaderRequestAuthorizer{},
+		responder,
+		cloudrunfunction.NewWriterErrorLogger(errorLog),
+	), nil
 }

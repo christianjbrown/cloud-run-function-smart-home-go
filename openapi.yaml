@@ -1,10 +1,79 @@
 openapi: 3.0.0
 info:
-  title: 'Historical Climate Data Cloud Run function'
-  description: 'Returns per-day or per-hour min/max temperature and humidity (inside from SmartThings, outside from the Met Office) over a lookback window, as a single JSON envelope whose data is an array of time buckets ordered earliest first.'
+  title: 'Smart Home Cloud Run function'
+  description: 'Everything the smart home page shows, read from the database: the bare path answers with the indoor readings, the current weather and the climate history chart''s first view together, and `/history/{route}` answers with one other view of the chart.'
   version: 1.0.0
 paths:
-  '/{route}':
+  /:
+    get:
+      summary: 'Get everything the smart home page shows.'
+      description: 'The latest reading of every SmartThings sensor that has one, sorted by name, with any measurement older than the configured threshold flagged stale; the current Met Office weather exactly as the weather poller stored it, with when it was fetched; and the climate history for the route named in `historyRoute`.'
+      operationId: getSmartHome
+      responses:
+        '200':
+          description: 'The indoor readings, the current weather and the first view of the chart.'
+          headers:
+            Access-Control-Allow-Methods:
+              description: 'Allowed CORS methods.'
+              schema:
+                type: string
+            Access-Control-Allow-Origin:
+              description: 'Configured allowed origin (present when a required origin is configured).'
+              schema:
+                type: string
+            Cache-Control:
+              description: 'CDN/browser cache directives (present when cache TTLs are configured).'
+              schema:
+                type: string
+            Surrogate-Control:
+              description: 'Surrogate cache directives (present when cache TTLs are configured).'
+              schema:
+                type: string
+            Vary:
+              description: 'Vary list (present when a required origin is configured).'
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/SuccessEnvelope' }
+                  - { properties: { data: { $ref: '#/components/schemas/SmartHomeBundle' } }, type: object }
+              example:
+                data:
+                  indoor:
+                    - { name: 'Sample sensor', roomName: 'Sample room', temperatureValue: 20.5, temperatureTimestamp: 1784567988, temperatureStale: false, humidityValue: 48, humidityTimestamp: 1784567988, humidityStale: false }
+                  weather: { temp: 12.3, humidity: 81 }
+                  weatherRecordedAt: 1784570988
+                  historyRoute: hourly-1-month
+                  history:
+                    - { date: '2026-07-19', hour: 9, insideMaxTemp: 24.1, insideMinTemp: 19.3, insideMinHumidity: 41.2, insideMaxHumidity: 58.7, outsideMaxTemp: 22.6, outsideMinTemp: 11.8, outsideMinHumidity: 44, outsideMaxHumidity: 89 }
+                success: true
+                timestamp_iso8601: '2026-07-20T18:19:48+00:00'
+                timestamp_unix: 1784571588
+                version: get-smart-home-00001-abc
+        '400':
+          description: 'The path was neither the bare path nor a history route.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: 'The request failed header authorization.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '500':
+          description: 'The database could not be reached, or an unhandled error occurred.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+      servers:
+        -
+          url: /
+  '/history/{route}':
     get:
       summary: 'Get historical inside/outside climate for a resolution and lookback window.'
       description: 'Returns per-bucket min/max temperature and humidity over a lookback window. The `{route}` segment is a curated whitelist of `{resolution}-{lookback}`; hourly is capped at a day/month because longer hourly windows return too many buckets.'
@@ -61,7 +130,7 @@ paths:
                 success: true
                 timestamp_iso8601: '2026-07-20T18:19:48+00:00'
                 timestamp_unix: 1784571588
-                version: get-historical-climate-data-00007-abc
+                version: get-smart-home-00001-abc
         '400':
           description: 'The path was not a recognised route. The error names the routes that are.'
           content:
@@ -85,6 +154,51 @@ paths:
           url: /
 components:
   schemas:
+    SmartHomeBundle:
+      description: 'Everything the smart home page shows when it loads.'
+      required:
+        - indoor
+        - weather
+        - weatherRecordedAt
+        - historyRoute
+        - history
+      properties:
+        indoor:
+          description: 'One row per sensor with a temperature or humidity, sorted by name.'
+          type: array
+          items: { $ref: '#/components/schemas/IndoorDevice' }
+        weather:
+          description: 'The current weather exactly as the weather poller stored it (the Met Office weather function''s response data), or null before it has stored any.'
+          type: object
+          nullable: true
+        weatherRecordedAt:
+          description: 'When the weather poller fetched that weather (Unix seconds), or null.'
+          type: integer
+          nullable: true
+        historyRoute:
+          description: 'The history route `history` holds, as `/history/{route}` would answer it.'
+          type: string
+        history:
+          description: 'The climate history for `historyRoute`, earliest first.'
+          type: array
+          items: { $ref: '#/components/schemas/ClimateHistoryBucket' }
+      type: object
+      additionalProperties: false
+    IndoorDevice:
+      description: 'One sensor''s latest readings. The name is always present; the room and each measurement block (value, timestamp, stale) appear only when available.'
+      required:
+        - name
+      properties:
+        name: { description: 'The sensor label.', type: string }
+        roomName: { description: 'The room the sensor is in.', type: string }
+        temperatureValue: { description: 'The temperature (degrees Celsius).', type: number }
+        temperatureTimestamp: { description: 'When the temperature was read (Unix seconds).', type: integer }
+        temperatureStale: { description: 'Whether the temperature is older than the stale threshold.', type: boolean }
+        humidityValue: { description: 'The relative humidity (percent).', type: number }
+        humidityTimestamp: { description: 'When the humidity was read (Unix seconds).', type: integer }
+        humidityStale: { description: 'Whether the humidity is older than the stale threshold.', type: boolean }
+      type: object
+      additionalProperties: false
     ClimateHistoryBucket:
       description: 'One time bucket. `date` is always present; `hour` is present only for the hourly resolutions. The eight inside/outside min/max fields are always present but are null for a side that reported no data in that bucket. Values are rounded to two decimals.'
       required:
