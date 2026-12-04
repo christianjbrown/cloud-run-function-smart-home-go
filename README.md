@@ -1,27 +1,33 @@
-# Historical Climate Data 🌦️
+# Smart Home 🏠
 
-[![CI](https://github.com/christianjbrown/cloud-run-function-historical-climate-data-go/actions/workflows/ci.yml/badge.svg)](https://github.com/christianjbrown/cloud-run-function-historical-climate-data-go/actions/workflows/ci.yml) ![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)
+[![CI](https://github.com/christianjbrown/cloud-run-function-smart-home-go/actions/workflows/ci.yml/badge.svg)](https://github.com/christianjbrown/cloud-run-function-smart-home-go/actions/workflows/ci.yml) ![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)
 
-A tiny [Cloud Run function](https://cloud.google.com/run), in Go, that tells you how hot and how damp it's been, inside (from [SmartThings](https://www.smartthings.com/)) and outside (from the [Met Office](https://datahub.metoffice.gov.uk/)), a day or an hour at a time.
+A tiny [Cloud Run function](https://cloud.google.com/run), in Go, that hands a smart home page everything it shows in one go: how warm and damp each room is right now (from [SmartThings](https://www.smartthings.com/) sensors), what the weather's doing outside (from the [Met Office](https://datahub.metoffice.gov.uk/)), and how both have been lately.
 
-It's the Go twin of `cloud-run-function-historical-climate-data-php`: same routes, same JSON, same envelope. A page calling it can swap one for the other by changing a URL and nothing else.
+It never talks to SmartThings or the Met Office itself. Other things write to the database (the hub's readings arrive through their own function, and a poller fetches the weather on a schedule), and this just reads it back. One request, one cold start, one thing to keep an eye on 🙂
 
 ## 🛣️ Routes
 
-The path picks a resolution and how far back to look:
+`/` is the page's one request. It answers with:
+
+- `indoor`: every sensor's latest temperature and humidity, sorted by name, with anything older than a day flagged `stale`.
+- `weather`: the current weather exactly as the poller stored it, plus `weatherRecordedAt`, when it was fetched. Both are `null` until the poller has run.
+- `history` and `historyRoute`: the chart's first view, so it needs no request of its own.
+
+Change the chart's range and it asks for `/history/{route}`, where the route picks a resolution and how far back to look:
 
 | Route | Resolution | Window |
 | --- | --- | --- |
-| `/hourly-day` | hourly | last day |
-| `/hourly-1-month` | hourly | last month |
-| `/daily-1-month` | daily | last month |
-| `/daily-3-month` | daily | last 3 months |
-| `/daily-6-month` | daily | last 6 months |
-| `/daily-12-month` | daily | last 12 months |
+| `/history/hourly-day` | hourly | last day |
+| `/history/hourly-1-month` | hourly | last month |
+| `/history/daily-1-month` | daily | last month |
+| `/history/daily-3-month` | daily | last 3 months |
+| `/history/daily-6-month` | daily | last 6 months |
+| `/history/daily-12-month` | daily | last 12 months |
 
 Hourly stops at a month, because nobody wants 8,760 rows 🙃 Buckets are **UTC**, and the window runs from that far before *now* up to now.
 
-## 📦 Response
+## 📦 A history response
 
 ```json
 {
@@ -41,7 +47,7 @@ Hourly stops at a month, because nobody wants 8,760 rows 🙃 Buckets are **UTC*
     "success": true,
     "timestamp_iso8601": "2026-07-20T18:19:48+00:00",
     "timestamp_unix": 1784571588,
-    "version": "get-historical-climate-data-go-00001-abc"
+    "version": "get-smart-home-00001-abc"
 }
 ```
 
@@ -56,7 +62,9 @@ The full contract is in [`openapi.yaml`](openapi.yaml), and the tests check real
 
 | Variable | Required | What it's for |
 | --- | --- | --- |
-| `CHRISTIANBROWN_DATABASE_DSN` | ✅ | Doctrine-style DSN for the database with the climate tables. The same secret the PHP function reads. |
+| `CHRISTIANBROWN_DATABASE_DSN` | ✅ | Doctrine-style DSN for the database. The same secret the PHP functions read. |
+| `INDOOR_STALE_AFTER_SECONDS` | | How old an indoor reading gets before it's flagged stale. A day if you leave it out. |
+| `BUNDLE_HISTORY_ROUTE` | | Which history route `/` carries. `hourly-1-month` if you leave it out, which is the chart's default view. |
 | `K_REVISION` | ✅ | Cloud Run sets it. Locally, set it to anything. |
 | `REQUIRED_HEADER_KEY` / `REQUIRED_HEADER_VALUE` | | Only serve requests carrying this header. |
 | `REQUIRED_ORIGIN` / `ALLOW_LOCAL_ORIGINS` | | CORS. |
@@ -82,7 +90,7 @@ make start
 ```
 
 ```bash
-curl http://localhost:8080/daily-1-month
+curl http://localhost:8080/
 ```
 
 ## 🧪 Checks
@@ -103,15 +111,18 @@ npm run docs:preview
 
 ## 🚀 Deploying
 
-Merging to `main` runs CI, then `deploy.yml`: it deploys `get-historical-climate-data-go` (runtime `go127`, `europe-west2`) through Workload Identity Federation, attaches Cloud SQL the first time, smoke-tests the new revision, purges Fastly by surrogate key, and puts traffic back on the previous revision if the smoke test fails.
+Merging to `main` runs CI, then `deploy.yml`: it deploys `get-smart-home` (runtime `go127`, `europe-west1`) through Workload Identity Federation, attaches Cloud SQL the first time, smoke-tests the new revision, purges Fastly by surrogate key, and puts traffic back on the previous revision if the smoke test fails.
 
 The private `christianjbrown` modules are **vendored**, so Cloud Build never needs a GitHub token. After changing a dependency, run `go mod vendor` and commit `vendor/`; `make check` fails if you forget.
 
 ## 🧱 How it fits together
 
 - `function.go` is the composition root: it reads the environment, opens the database pool and wires everything up. If that fails, every request still gets a JSON error envelope.
-- `internal/climatehistory` has the parts: `RoutePathParser` and `MapRouteRegistry` turn the path into a `Query`, `DataProvider` reads both tables over the window from an injected clock, and `KeyedOutputTransformer` merges the two sides, earliest first.
-- `christianbrown-database-go` runs the grouped `MIN`/`MAX` queries.
+- `internal/config` reads the environment, with defaults for the tunables.
+- `internal/routing` sends `/` to the bundle and `/history/{route}` to the history.
+- `internal/bundle` puts the page's three parts together, and `internal/indoor` turns each stored sensor into a row.
+- `internal/climatehistory` has the history parts: `RoutePathParser` and `MapRouteRegistry` turn the path into a `Query`, `DataProvider` reads both tables over the window from an injected clock, and `KeyedOutputTransformer` merges the two sides, earliest first.
+- `christianbrown-database-go` does the SQL: the sensors, the current weather and the grouped `MIN`/`MAX` history queries.
 - `cloud-run-function-lib-go` does the auth, CORS, caching headers and envelope.
 
 ## 📄 License

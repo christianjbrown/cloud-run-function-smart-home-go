@@ -1,12 +1,12 @@
-module github.com/christianjbrown/cloud-run-function-historical-climate-data-go
+module github.com/christianjbrown/cloud-run-function-smart-home-go
 
 go 1.27.0
 
-toolchain go1.27.3
+toolchain go1.27.4
 
 require (
 	github.com/GoogleCloudPlatform/functions-framework-go v1.9.2
-	github.com/christianjbrown/christianbrown-database-go v0.0.0-20261110212526-01a9747b4163
+	github.com/christianjbrown/christianbrown-database-go v0.0.0-20261204145529-6fd76edde414
 	github.com/christianjbrown/cloud-run-function-lib-go v0.0.0-20261110212454-7c4171e0b5ba
 	github.com/getkin/kin-openapi v0.152.0
 )

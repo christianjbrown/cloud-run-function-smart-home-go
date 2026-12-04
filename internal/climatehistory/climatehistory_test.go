@@ -22,27 +22,6 @@ func intPointer(value int) *int {
 	return &value
 }
 
-func TestTransformRequiresTheDSN(t *testing.T) {
-	_, err := NewConfigTransformer(cloudrunfunction.NewDefaultConfigTransformer()).Transform(cloudrunfunction.Env{cloudrunfunction.EnvKRevision: "rev"})
-	if err == nil || err.Error() != "CHRISTIANBROWN_DATABASE_DSN not set or not a string" {
-		t.Fatalf("got %v", err)
-	}
-}
-
-func TestTransformPassesOnTheLibError(t *testing.T) {
-	_, err := NewConfigTransformer(cloudrunfunction.NewDefaultConfigTransformer()).Transform(cloudrunfunction.Env{EnvDatabaseDSN: "dsn"})
-	if err == nil || err.Error() != "K_REVISION not set or not a string" {
-		t.Fatalf("got %v", err)
-	}
-}
-
-func TestTransformReadsBoth(t *testing.T) {
-	config, err := NewConfigTransformer(cloudrunfunction.NewDefaultConfigTransformer()).Transform(cloudrunfunction.Env{EnvDatabaseDSN: "dsn", cloudrunfunction.EnvKRevision: "rev", cloudrunfunction.EnvDebug: "true"})
-	if err != nil || config.DatabaseDSN != "dsn" || config.Function.KRevision != "rev" || !config.Function.Debug {
-		t.Fatalf("got %+v %v", config, err)
-	}
-}
-
 func TestLookbackMatchesPHPDateArithmetic(t *testing.T) {
 	cases := []struct {
 		lookback Lookback

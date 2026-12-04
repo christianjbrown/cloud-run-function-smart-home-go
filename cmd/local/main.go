@@ -8,7 +8,7 @@ import (
 	"os"
 
 	"github.com/GoogleCloudPlatform/functions-framework-go/funcframework"
-	_ "github.com/christianjbrown/cloud-run-function-historical-climate-data-go"
+	_ "github.com/christianjbrown/cloud-run-function-smart-home-go"
 )
 
 const (

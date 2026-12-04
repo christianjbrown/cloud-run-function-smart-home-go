@@ -1,5 +1,5 @@
 {
-  "name": "cloud-run-function-historical-climate-data-go-docs",
+  "name": "cloud-run-function-smart-home-go-docs",
   "version": "1.0.0",
   "description": "Dev-only OpenAPI documentation tooling (Redoc via @redocly/cli) for the Historical Climate Data Cloud Run function. Not part of the Go runtime or the GCP deploy.",
   "private": true,

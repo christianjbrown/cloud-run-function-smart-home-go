@@ -1,10 +1,11 @@
-package historicalclimatedata
+package smarthome
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,6 +19,9 @@ import (
 
 	database "github.com/christianjbrown/christianbrown-database-go"
 	cloudrunfunction "github.com/christianjbrown/cloud-run-function-lib-go"
+	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/climatehistory"
+	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/config"
+	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/routing"
 )
 
 const (
@@ -31,6 +35,23 @@ type fixedClock struct{}
 
 func (fixedClock) Now() time.Time {
 	return testNow
+}
+
+type stubSensors struct {
+	sensors []database.Sensor
+	err     error
+}
+
+func (s stubSensors) ListAll(context.Context) ([]database.Sensor, error) {
+	return s.sensors, s.err
+}
+
+type stubWeather struct {
+	weather *database.CurrentWeather
+}
+
+func (s stubWeather) Read(context.Context) (*database.CurrentWeather, error) {
+	return s.weather, nil
 }
 
 type stubReader struct {
@@ -50,17 +71,45 @@ func intPointer(value int) *int {
 	return &value
 }
 
-func testConfig() cloudrunfunction.FunctionConfig {
-	ttl := 3600
+func testConfig() config.Config {
+	ttl := 300
 
-	return cloudrunfunction.FunctionConfig{
-		KRevision:           "get-historical-climate-data-go-00001-abc",
-		RequiredHeaderKey:   testHeaderKey,
-		RequiredHeaderValue: testHeaderValue,
-		RequiredOrigin:      "https://example.com",
-		SurrogateKey:        "get-historical-climate-data-go",
-		UseCacheTTL:         &ttl,
+	return config.Config{
+		IndoorStaleAfter:   24 * time.Hour,
+		BundleHistoryRoute: config.DefaultBundleHistoryRoute,
+		ServiceName:        "get-smart-home",
+		Function: cloudrunfunction.FunctionConfig{
+			KRevision:           "get-smart-home-00001-abc",
+			RequiredHeaderKey:   testHeaderKey,
+			RequiredHeaderValue: testHeaderValue,
+			RequiredOrigin:      "https://example.com",
+			SurrogateKey:        "get-smart-home",
+			UseCacheTTL:         &ttl,
+		},
 	}
+}
+
+func sampleReaders(history database.ClimateHistoryReader) Readers {
+	recordedAt := testNow.Add(-10 * time.Minute)
+	label, room := "Sample sensor", "Sample room"
+	temperature, temperatureAt := 20.5, testNow.Add(-time.Hour)
+
+	return Readers{
+		Sensors: stubSensors{sensors: []database.Sensor{{DeviceID: "1", Label: &label, Room: &room, Temperature: &temperature, TemperatureAt: &temperatureAt}}},
+		Weather: stubWeather{weather: &database.CurrentWeather{Payload: json.RawMessage(`{"temp":12.3,"humidity":81}`), RecordedAt: &recordedAt}},
+		History: history,
+	}
+}
+
+func handlerFor(t *testing.T, readers Readers, errorLog io.Writer) http.Handler {
+	t.Helper()
+
+	handler, err := NewSmartHomeHandler(testConfig(), readers, fixedClock{}, errorLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return handler
 }
 
 func sampleReader() stubReader {
@@ -99,7 +148,7 @@ func decode(t *testing.T, recorder *httptest.ResponseRecorder) map[string]any {
 }
 
 func TestDailyResponse(t *testing.T) {
-	recorder := get(NewClimateHandler(testConfig(), sampleReader(), fixedClock{}, os.Stderr), "/daily-1-month", true)
+	recorder := get(handlerFor(t, sampleReaders(sampleReader()), os.Stderr), "/history/daily-1-month", true)
 
 	want := `{
     "data": [
@@ -118,7 +167,7 @@ func TestDailyResponse(t *testing.T) {
     "success": true,
     "timestamp_iso8601": "2026-07-20T18:19:48+00:00",
     "timestamp_unix": 1784571588,
-    "version": "get-historical-climate-data-go-00001-abc"
+    "version": "get-smart-home-00001-abc"
 }
 `
 	// Both outside rows share a daily key, so the later one wins, as PHP's array_combine did.
@@ -127,23 +176,111 @@ func TestDailyResponse(t *testing.T) {
 	}
 
 	header := recorder.Header()
-	if header.Get(cloudrunfunction.HeaderSurrogateKey) != "get-historical-climate-data-go" || header.Get(cloudrunfunction.HeaderCacheControl) != "s-maxage=3600, max-age=3600" {
+	if header.Get(cloudrunfunction.HeaderSurrogateKey) != "get-smart-home" || header.Get(cloudrunfunction.HeaderCacheControl) != "s-maxage=300, max-age=300" {
 		t.Fatalf("headers %v", header)
 	}
 }
 
+func TestBundleResponse(t *testing.T) {
+	recorder := get(handlerFor(t, sampleReaders(sampleReader()), os.Stderr), "/get-smart-home", true)
+
+	want := `{
+    "data": {
+        "indoor": [
+            {
+                "name": "Sample sensor",
+                "roomName": "Sample room",
+                "temperatureValue": 20.5,
+                "temperatureTimestamp": 1784567988,
+                "temperatureStale": false
+            }
+        ],
+        "weather": {
+            "temp": 12.3,
+            "humidity": 81
+        },
+        "weatherRecordedAt": 1784570988,
+        "historyRoute": "hourly-1-month",
+        "history": [
+            {
+                "date": "2026-07-19",
+                "hour": 9,
+                "insideMaxTemp": 24.1,
+                "insideMinTemp": 19.3,
+                "insideMinHumidity": 41.2,
+                "insideMaxHumidity": 58.7,
+                "outsideMaxTemp": 22.6,
+                "outsideMinTemp": 11.8,
+                "outsideMinHumidity": 44,
+                "outsideMaxHumidity": 89
+            },
+            {
+                "date": "2026-07-19",
+                "hour": 10,
+                "insideMaxTemp": null,
+                "insideMinTemp": null,
+                "insideMinHumidity": null,
+                "insideMaxHumidity": null,
+                "outsideMaxTemp": 13,
+                "outsideMinTemp": 12,
+                "outsideMinHumidity": null,
+                "outsideMaxHumidity": null
+            }
+        ]
+    },
+    "success": true,
+    "timestamp_iso8601": "2026-07-20T18:19:48+00:00",
+    "timestamp_unix": 1784571588,
+    "version": "get-smart-home-00001-abc"
+}
+`
+	if recorder.Code != http.StatusOK || recorder.Body.String() != want {
+		t.Fatalf("got %d %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestBundleSensorErrorIsHidden(t *testing.T) {
+	var logged bytes.Buffer
+	readers := sampleReaders(sampleReader())
+	readers.Sensors = stubSensors{err: errors.New("sensors table gone")}
+	recorder := get(handlerFor(t, readers, &logged), "/", true)
+
+	if recorder.Code != http.StatusInternalServerError || !strings.Contains(logged.String(), "sensors table gone") {
+		t.Fatalf("got %d %s %q", recorder.Code, recorder.Body.String(), logged.String())
+	}
+}
+
+func TestAnUnknownBundleRouteIsRefused(t *testing.T) {
+	settings := testConfig()
+	settings.BundleHistoryRoute = "weekly"
+
+	if _, err := NewSmartHomeHandler(settings, sampleReaders(stubReader{}), fixedClock{}, os.Stderr); err == nil || err.Error() != `BUNDLE_HISTORY_ROUTE "weekly" is not a history route` {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestNewHandlerWithAnUnknownBundleRoute(t *testing.T) {
+	var logged bytes.Buffer
+	env := cloudrunfunction.Env{cloudrunfunction.EnvKRevision: "rev", config.EnvDatabaseDSN: "mysql://user:pw@localhost/schema", config.EnvBundleHistoryRoute: "weekly"}
+	recorder := get(NewHandler(env, &logged), "/", true)
+
+	if recorder.Code != http.StatusInternalServerError || decode(t, recorder)[cloudrunfunction.ResponseKeyVersion] != "rev" || !strings.Contains(logged.String(), "weekly") {
+		t.Fatalf("got %d %s %q", recorder.Code, recorder.Body.String(), logged.String())
+	}
+}
+
 func TestEveryRouteAnswers(t *testing.T) {
-	handler := NewClimateHandler(testConfig(), sampleReader(), fixedClock{}, os.Stderr)
+	handler := handlerFor(t, sampleReaders(sampleReader()), os.Stderr)
 
 	for route := range Routes() {
-		if recorder := get(handler, "/"+route, true); recorder.Code != http.StatusOK {
+		if recorder := get(handler, "/history/"+route, true); recorder.Code != http.StatusOK {
 			t.Errorf("%s: %d", route, recorder.Code)
 		}
 	}
 }
 
 func TestEmptyWindowLeavesOutData(t *testing.T) {
-	body := decode(t, get(NewClimateHandler(testConfig(), stubReader{}, fixedClock{}, os.Stderr), "/daily-12-month", true))
+	body := decode(t, get(handlerFor(t, sampleReaders(stubReader{}), os.Stderr), "/history/daily-12-month", true))
 
 	if _, hasData := body[cloudrunfunction.ResponseKeyData]; hasData || body[cloudrunfunction.ResponseKeySuccess] != true {
 		t.Fatalf("got %v", body)
@@ -152,7 +289,7 @@ func TestEmptyWindowLeavesOutData(t *testing.T) {
 
 func TestDatabaseErrorIsHidden(t *testing.T) {
 	var logged bytes.Buffer
-	recorder := get(NewClimateHandler(testConfig(), stubReader{err: errors.New("dial unix: no such file")}, fixedClock{}, &logged), "/daily-1-month", true)
+	recorder := get(handlerFor(t, sampleReaders(stubReader{err: errors.New("dial unix: no such file")}), &logged), "/history/daily-1-month", true)
 
 	if recorder.Code != http.StatusInternalServerError || decode(t, recorder)[cloudrunfunction.ResponseKeyError] != cloudrunfunction.ErrorUnhandled || !strings.Contains(logged.String(), "no such file") {
 		t.Fatalf("got %d %s %q", recorder.Code, recorder.Body.String(), logged.String())
@@ -161,7 +298,7 @@ func TestDatabaseErrorIsHidden(t *testing.T) {
 
 func TestNewHandlerWithoutTheDSN(t *testing.T) {
 	var logged bytes.Buffer
-	recorder := get(NewHandler(cloudrunfunction.Env{cloudrunfunction.EnvKRevision: "rev"}, &logged), "/daily-1-month", true)
+	recorder := get(NewHandler(cloudrunfunction.Env{cloudrunfunction.EnvKRevision: "rev"}, &logged), "/history/daily-1-month", true)
 
 	body := decode(t, recorder)
 	if _, hasVersion := body[cloudrunfunction.ResponseKeyVersion]; recorder.Code != http.StatusInternalServerError || hasVersion || !strings.Contains(logged.String(), "CHRISTIANBROWN_DATABASE_DSN") {
@@ -172,7 +309,7 @@ func TestNewHandlerWithoutTheDSN(t *testing.T) {
 func TestNewHandlerWithABadDSN(t *testing.T) {
 	var logged bytes.Buffer
 	env := cloudrunfunction.Env{cloudrunfunction.EnvKRevision: "rev", "CHRISTIANBROWN_DATABASE_DSN": "pgsql://user@host/schema"}
-	recorder := get(NewHandler(env, &logged), "/daily-1-month", true)
+	recorder := get(NewHandler(env, &logged), "/history/daily-1-month", true)
 
 	if recorder.Code != http.StatusInternalServerError || decode(t, recorder)[cloudrunfunction.ResponseKeyVersion] != "rev" || !strings.Contains(logged.String(), "pgsql") {
 		t.Fatalf("got %d %s %q", recorder.Code, recorder.Body.String(), logged.String())
@@ -187,7 +324,7 @@ func TestNewHandlerReachesTheDatabase(t *testing.T) {
 		cloudrunfunction.EnvRequiredHeaderValue: testHeaderValue,
 		"CHRISTIANBROWN_DATABASE_DSN":           "mysql://user:pw@localhost/schema?unix_socket=" + t.TempDir() + "/missing.sock",
 	}
-	recorder := get(NewHandler(env, &logged), "/daily-1-month", true)
+	recorder := get(NewHandler(env, &logged), "/history/daily-1-month", true)
 
 	if recorder.Code != http.StatusInternalServerError || !strings.Contains(logged.String(), "missing.sock") {
 		t.Fatalf("got %d %s %q", recorder.Code, recorder.Body.String(), logged.String())
@@ -237,22 +374,30 @@ func assertMatchesSpec(t *testing.T, document *openapi3.T, path string, recorder
 
 func TestResponsesMatchTheSpec(t *testing.T) {
 	document := loadSpec(t)
-	handler := NewClimateHandler(testConfig(), sampleReader(), fixedClock{}, os.Stderr)
+	handler := handlerFor(t, sampleReaders(sampleReader()), os.Stderr)
 
-	assertMatchesSpec(t, document, "/daily-1-month", get(handler, "/daily-1-month", true))
-	assertMatchesSpec(t, document, "/hourly-day", get(handler, "/hourly-day", true))
-	assertMatchesSpec(t, document, "/daily-6-month", get(NewClimateHandler(testConfig(), stubReader{}, fixedClock{}, os.Stderr), "/daily-6-month", true))
-	assertMatchesSpec(t, document, "/daily-1-month", get(handler, "/daily-1-month", false))
-	assertMatchesSpec(t, document, "/daily-1-month", get(NewClimateHandler(testConfig(), stubReader{err: errors.New("down")}, fixedClock{}, os.Stderr), "/daily-1-month", true))
+	assertMatchesSpec(t, document, "/history/daily-1-month", get(handler, "/history/daily-1-month", true))
+	assertMatchesSpec(t, document, "/history/hourly-day", get(handler, "/history/hourly-day", true))
+	assertMatchesSpec(t, document, "/history/daily-6-month", get(handlerFor(t, sampleReaders(stubReader{}), os.Stderr), "/history/daily-6-month", true))
+	assertMatchesSpec(t, document, "/history/daily-1-month", get(handler, "/history/daily-1-month", false))
+	assertMatchesSpec(t, document, "/history/daily-1-month", get(handlerFor(t, sampleReaders(stubReader{err: errors.New("down")}), os.Stderr), "/history/daily-1-month", true))
 
-	badRequest := get(handler, "/weekly", true)
-	if badRequest.Code != http.StatusBadRequest || decode(t, badRequest)[cloudrunfunction.ResponseKeyError] != "Invalid path. Expected one of /hourly-day, /hourly-1-month, /daily-1-month, /daily-3-month, /daily-6-month, /daily-12-month." {
-		t.Fatalf("got %d %s", badRequest.Code, badRequest.Body.String())
+	assertMatchesSpec(t, document, "/", get(handler, "/", true))
+	assertMatchesSpec(t, document, "/", get(handlerFor(t, Readers{Sensors: stubSensors{}, Weather: stubWeather{}, History: stubReader{}}, os.Stderr), "/", true))
+
+	badRoute := get(handler, "/history/weekly", true)
+	if badRoute.Code != http.StatusBadRequest || decode(t, badRoute)[cloudrunfunction.ResponseKeyError] != climatehistory.ErrorInvalidPath {
+		t.Fatalf("got %d %s", badRoute.Code, badRoute.Body.String())
+	}
+
+	badPath := get(handler, "/weekly", true)
+	if badPath.Code != http.StatusBadRequest || decode(t, badPath)[cloudrunfunction.ResponseKeyError] != routing.ErrorInvalidPath {
+		t.Fatalf("got %d %s", badPath.Code, badPath.Body.String())
 	}
 }
 
 func TestSpecRoutesMatchTheRegistry(t *testing.T) {
-	enum := loadSpec(t).Paths.Find("/{route}").Get.Parameters.GetByInAndName("path", "route").Schema.Value.Enum
+	enum := loadSpec(t).Paths.Find("/history/{route}").Get.Parameters.GetByInAndName("path", "route").Schema.Value.Enum
 
 	if len(enum) != len(Routes()) {
 		t.Fatalf("spec has %d routes, registry has %d", len(enum), len(Routes()))

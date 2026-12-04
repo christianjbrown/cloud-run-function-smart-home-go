@@ -8,8 +8,8 @@ github.com/DATA-DOG/go-sqlmock v1.5.2 h1:OcvFkGmslmlZibjAjaHm3L//6LiuBgolP7Oputl
 github.com/DATA-DOG/go-sqlmock v1.5.2/go.mod h1:88MAG/4G7SMwSE3CeA0ZKzrT5CiOU3OJ+JlNzwDqpNU=
 github.com/GoogleCloudPlatform/functions-framework-go v1.9.2 h1:Cev/PdoxY86bJjGwHJcpiWMhrZMVEoKp9wuEp9gCUvw=
 github.com/GoogleCloudPlatform/functions-framework-go v1.9.2/go.mod h1:wLEV4uSJztSBI+QyUy2fkHBuGFjRIAEDOqcEQ2hwmgE=
-github.com/christianjbrown/christianbrown-database-go v0.0.0-20261110212526-01a9747b4163 h1:LlTWHUptUKLayHln9cuOxA++jhRyrG7vGFprAvwPYHo=
-github.com/christianjbrown/christianbrown-database-go v0.0.0-20261110212526-01a9747b4163/go.mod h1:p4kzzJ0zVZQciS6nsMB9dtC+8N1q/4L2Bo5QwyIjqCU=
+github.com/christianjbrown/christianbrown-database-go v0.0.0-20261204145529-6fd76edde414 h1:6Yp5uaJJp35JZxYzdjZ+SVFcNASngQWPqNvVeK0cpG8=
+github.com/christianjbrown/christianbrown-database-go v0.0.0-20261204145529-6fd76edde414/go.mod h1:p4kzzJ0zVZQciS6nsMB9dtC+8N1q/4L2Bo5QwyIjqCU=
 github.com/christianjbrown/cloud-run-function-lib-go v0.0.0-20261110212454-7c4171e0b5ba h1:GyKAXIyb2EBB+ufgJ0lmOiGuDM+xlXmh8Na0NkaJojo=
 github.com/christianjbrown/cloud-run-function-lib-go v0.0.0-20261110212454-7c4171e0b5ba/go.mod h1:XlzIWozzPBj5GQEhoGyJuYt+064+kITFarz03V/tNMI=
 github.com/cloudevents/sdk-go/v2 v2.15.2 h1:54+I5xQEnI73RBhWHxbI1XJcqOFOVJN85vb41+8mHUc=
