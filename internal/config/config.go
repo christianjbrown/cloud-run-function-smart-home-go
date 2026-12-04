@@ -20,14 +20,27 @@ const (
 	// EnvBundleHistoryRoute is the history route the page bundle carries, so the chart's first
 	// view needs no request of its own.
 	EnvBundleHistoryRoute = "BUNDLE_HISTORY_ROUTE"
+	// EnvRangeMaxSeconds is the longest window /history/range/{from}/{to} will read.
+	EnvRangeMaxSeconds = "HISTORY_RANGE_MAX_SECONDS"
+	// EnvRangeRawMaxSeconds is the longest window it answers with every reading.
+	EnvRangeRawMaxSeconds = "HISTORY_RANGE_RAW_MAX_SECONDS"
+	// EnvRangeMaxSlices is how many slices a longer window is grouped into at most.
+	EnvRangeMaxSlices = "HISTORY_RANGE_MAX_SLICES"
 
 	// DefaultIndoorStaleAfter is a day, as the SmartThings function flagged it.
 	DefaultIndoorStaleAfter = 24 * time.Hour
 	// DefaultBundleHistoryRoute is the chart's default view on the page.
 	DefaultBundleHistoryRoute = "hourly-1-month"
+	// DefaultRangeMax is a year and a day, so a year ending on the hour always fits.
+	DefaultRangeMax = 366 * 24 * time.Hour
+	// DefaultRangeRawMax is a fortnight: about 3,000 readings across both sides.
+	DefaultRangeRawMax = 14 * 24 * time.Hour
+	// DefaultRangeMaxSlices keeps a grouped response to a thousand points or so per side.
+	DefaultRangeMaxSlices = 1000
 
 	errorMissingEnvFormat = "%s not set or not a string"
 	errorBadSecondsFormat = "%s is not a positive whole number of seconds: %q"
+	errorBadCountFormat   = "%s is not a positive whole number: %q"
 )
 
 // Config is everything the function is configured with.
@@ -35,8 +48,16 @@ type Config struct {
 	DatabaseDSN        string
 	IndoorStaleAfter   time.Duration
 	BundleHistoryRoute string
+	Range              RangeConfig
 	ServiceName        string
 	Function           cloudrunfunction.FunctionConfig
+}
+
+// RangeConfig limits what /history/range/{from}/{to} reads.
+type RangeConfig struct {
+	MaxSpan    time.Duration
+	RawMaxSpan time.Duration
+	MaxSlices  int
 }
 
 // Transformer reads the function's own variables, then hands the rest to the lib.
@@ -67,12 +88,17 @@ func (t *Transformer) Transform(env cloudrunfunction.Env) (Config, error) {
 		route = DefaultBundleHistoryRoute
 	}
 
+	rangeConfig, err := rangeConfigFrom(env)
+	if err != nil {
+		return Config{}, err
+	}
+
 	functionConfig, err := t.functionConfigTransformer.Transform(env)
 	if err != nil {
 		return Config{}, err
 	}
 
-	return Config{DatabaseDSN: dsn, IndoorStaleAfter: staleAfter, BundleHistoryRoute: route, ServiceName: env[EnvKService], Function: functionConfig}, nil
+	return Config{DatabaseDSN: dsn, IndoorStaleAfter: staleAfter, BundleHistoryRoute: route, Range: rangeConfig, ServiceName: env[EnvKService], Function: functionConfig}, nil
 }
 
 func secondsOrDefault(env cloudrunfunction.Env, key string, fallback time.Duration) (time.Duration, error) {
@@ -87,4 +113,37 @@ func secondsOrDefault(env cloudrunfunction.Env, key string, fallback time.Durati
 	}
 
 	return time.Duration(seconds) * time.Second, nil
+}
+
+func rangeConfigFrom(env cloudrunfunction.Env) (RangeConfig, error) {
+	maxSpan, err := secondsOrDefault(env, EnvRangeMaxSeconds, DefaultRangeMax)
+	if err != nil {
+		return RangeConfig{}, err
+	}
+
+	rawMaxSpan, err := secondsOrDefault(env, EnvRangeRawMaxSeconds, DefaultRangeRawMax)
+	if err != nil {
+		return RangeConfig{}, err
+	}
+
+	maxSlices, err := countOrDefault(env, EnvRangeMaxSlices, DefaultRangeMaxSlices)
+	if err != nil {
+		return RangeConfig{}, err
+	}
+
+	return RangeConfig{MaxSpan: maxSpan, RawMaxSpan: rawMaxSpan, MaxSlices: maxSlices}, nil
+}
+
+func countOrDefault(env cloudrunfunction.Env, key string, fallback int) (int, error) {
+	value := env[key]
+	if value == "" {
+		return fallback, nil
+	}
+
+	count, err := strconv.Atoi(value)
+	if err != nil || count < 1 {
+		return 0, fmt.Errorf(errorBadCountFormat, key, value)
+	}
+
+	return count, nil
 }

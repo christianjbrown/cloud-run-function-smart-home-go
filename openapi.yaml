@@ -1,7 +1,7 @@
 openapi: 3.0.0
 info:
   title: 'Smart Home Cloud Run function'
-  description: 'Everything the smart home page shows, read from the database: the bare path answers with the indoor readings, the current weather and the climate history chart''s first view together, and `/history/{route}` answers with one other view of the chart.'
+  description: 'Everything the smart home page shows, read from the database: the bare path answers with the indoor readings, the current weather and the climate history chart''s first view together, `/history/{route}` answers with one other view of the chart, and `/history/range/{from}/{to}` answers with any window.'
   version: 1.0.0
 paths:
   /:
@@ -152,6 +152,87 @@ paths:
       servers:
         -
           url: /
+  '/history/range/{from}/{to}':
+    get:
+      summary: 'Get the inside/outside climate over any window.'
+      description: 'Every reading in the window when it is no longer than the raw limit (a fortnight by default); otherwise the lowest and highest per slice, using the shortest of 5, 15 or 30 minutes, 1, 2, 3, 6 or 12 hours, or a day that keeps the window to the slice limit (1,000 by default). `from` and `to` are Unix seconds on the hour, so the same window always has the same path and the CDN can cache it.'
+      operationId: getClimateRange
+      parameters:
+        -
+          name: from
+          in: path
+          description: 'Start of the window, inclusive, in Unix seconds. A whole multiple of 3600.'
+          required: true
+          schema:
+            type: integer
+        -
+          name: to
+          in: path
+          description: 'End of the window, exclusive, in Unix seconds. A whole multiple of 3600, after `from`, and no more than the longest range allowed (a year and a day by default) later.'
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: 'How the window was read, and its points ordered earliest first.'
+          headers:
+            Access-Control-Allow-Methods:
+              description: 'Allowed CORS methods.'
+              schema:
+                type: string
+            Access-Control-Allow-Origin:
+              description: 'Configured allowed origin (present when a required origin is configured).'
+              schema:
+                type: string
+            Cache-Control:
+              description: 'CDN/browser cache directives (present when cache TTLs are configured).'
+              schema:
+                type: string
+            Surrogate-Control:
+              description: 'Surrogate cache directives (present when cache TTLs are configured).'
+              schema:
+                type: string
+            Vary:
+              description: 'Vary list (present when a required origin is configured).'
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/SuccessEnvelope' }
+                  - { properties: { data: { $ref: '#/components/schemas/ClimateRange' } }, type: object }
+              example:
+                data:
+                  sliceSeconds: 0
+                  points:
+                    - { t: 1784566993, insideMinTemp: 21.4, insideMaxTemp: 21.4, insideMinHumidity: 58, insideMaxHumidity: 58, outsideMinTemp: null, outsideMaxTemp: null, outsideMinHumidity: null, outsideMaxHumidity: null }
+                    - { t: 1784567044, insideMinTemp: null, insideMaxTemp: null, insideMinHumidity: null, insideMaxHumidity: null, outsideMinTemp: 12.3, outsideMaxTemp: 12.3, outsideMinHumidity: 81, outsideMaxHumidity: 81 }
+                success: true
+                timestamp_iso8601: '2026-07-20T18:19:48+00:00'
+                timestamp_unix: 1784571588
+                version: get-smart-home-00001-abc
+        '400':
+          description: 'The range was not on the hour, ran backwards, or was longer than allowed.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: 'The request failed header authorization.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '500':
+          description: 'The database could not be reached, or an unhandled error occurred.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+      servers:
+        -
+          url: /
 components:
   schemas:
     SmartHomeBundle:
@@ -251,6 +332,47 @@ components:
           description: 'Highest outside relative humidity in the bucket (percent).'
           type: number
           nullable: true
+      type: object
+      additionalProperties: false
+    ClimateRange:
+      description: 'A window of climate readings and how it was read.'
+      required:
+        - sliceSeconds
+        - points
+      properties:
+        sliceSeconds:
+          description: '0 when every reading is returned, otherwise the length of each slice in seconds.'
+          type: integer
+        points:
+          description: 'The readings or slices, earliest first. Raw readings rarely line up between inside and outside, so a point often carries only one side.'
+          type: array
+          items: { $ref: '#/components/schemas/ClimateRangePoint' }
+      type: object
+      additionalProperties: false
+    ClimateRangePoint:
+      description: 'The lowest and highest inside and outside readings at one time. For a raw reading the lowest and highest are the same value.'
+      required:
+        - t
+        - insideMinTemp
+        - insideMaxTemp
+        - insideMinHumidity
+        - insideMaxHumidity
+        - outsideMinTemp
+        - outsideMaxTemp
+        - outsideMinHumidity
+        - outsideMaxHumidity
+      properties:
+        t:
+          description: 'When the reading was taken, or when the slice starts (Unix seconds).'
+          type: integer
+        insideMinTemp: { description: 'Lowest inside temperature (degrees Celsius).', type: number, nullable: true }
+        insideMaxTemp: { description: 'Highest inside temperature (degrees Celsius).', type: number, nullable: true }
+        insideMinHumidity: { description: 'Lowest inside relative humidity (percent).', type: number, nullable: true }
+        insideMaxHumidity: { description: 'Highest inside relative humidity (percent).', type: number, nullable: true }
+        outsideMinTemp: { description: 'Lowest outside temperature (degrees Celsius).', type: number, nullable: true }
+        outsideMaxTemp: { description: 'Highest outside temperature (degrees Celsius).', type: number, nullable: true }
+        outsideMinHumidity: { description: 'Lowest outside relative humidity (percent).', type: number, nullable: true }
+        outsideMaxHumidity: { description: 'Highest outside relative humidity (percent).', type: number, nullable: true }
       type: object
       additionalProperties: false
     ErrorEnvelope:

@@ -33,6 +33,28 @@ Change the chart's range and it asks for `/history/{route}`, where the route pic
 
 Hourly stops at a month, because nobody wants 8,760 rows 🙃 Buckets are **UTC**, and the window runs from that far before *now* up to now.
 
+### 🔍 Any window
+
+Zoom or drag on the chart and it asks for `/history/range/{from}/{to}` instead: Unix seconds, both on the hour, `to` after `from`, and no more than a year and a day apart. The hour rule means the same view always asks for the same path, so the CDN can cache it (Fastly drops query strings, which is why it's a path).
+
+What comes back depends on how long the window is:
+
+- Up to a fortnight: every reading, as recorded. That's around 3,000 points.
+- Longer: the lowest and highest per slice, using the shortest of 5, 15 or 30 minutes, 1, 2, 3, 6 or 12 hours, or a day that keeps it to 1,000 slices. A full year comes out at 12 hours.
+
+```json
+{
+    "data": {
+        "sliceSeconds": 0,
+        "points": [
+            { "t": 1784566993, "insideMinTemp": 21.4, "insideMaxTemp": 21.4, "insideMinHumidity": 58, "insideMaxHumidity": 58, "outsideMinTemp": null, "outsideMaxTemp": null, "outsideMinHumidity": null, "outsideMaxHumidity": null }
+        ]
+    }
+}
+```
+
+`sliceSeconds` is `0` for raw readings, otherwise the slice length. Slices count from the Unix epoch, so they're UTC like everything else. Inside and outside readings rarely land on the same second, so a raw point usually only has one side filled in. The envelope around `data` is the same as below.
+
 ## 📦 A history response
 
 ```json
@@ -71,6 +93,9 @@ The full contract is in [`openapi.yaml`](openapi.yaml), and the tests check real
 | `CHRISTIANBROWN_DATABASE_DSN` | ✅ | Doctrine-style DSN for the database. The same secret the PHP functions read. |
 | `INDOOR_STALE_AFTER_SECONDS` | | How old an indoor reading gets before it's flagged stale. A day if you leave it out. |
 | `BUNDLE_HISTORY_ROUTE` | | Which history route `/` carries. `hourly-1-month` if you leave it out, which is the chart's default view. |
+| `HISTORY_RANGE_MAX_SECONDS` | | The longest window `/history/range` reads. A year and a day if you leave it out. |
+| `HISTORY_RANGE_RAW_MAX_SECONDS` | | The longest window it answers reading by reading. A fortnight if you leave it out. |
+| `HISTORY_RANGE_MAX_SLICES` | | How many slices a longer window gets at most. 1,000 if you leave it out. |
 | `K_REVISION` | ✅ | Cloud Run sets it. Locally, set it to anything. |
 | `REQUIRED_HEADER_KEY` / `REQUIRED_HEADER_VALUE` | | Only serve requests carrying this header. |
 | `REQUIRED_ORIGIN` / `ALLOW_LOCAL_ORIGINS` | | CORS. |
@@ -127,10 +152,11 @@ Dependencies are **vendored**, so Cloud Build compiles exactly what CI tested wi
 
 - `function.go` is the composition root: it reads the environment, opens the database pool and wires everything up. If that fails, every request still gets a JSON error envelope.
 - `internal/config` reads the environment, with defaults for the tunables.
-- `internal/routing` sends `/` to the bundle and `/history/{route}` to the history.
+- `internal/routing` sends `/` to the bundle, `/history/range/{from}/{to}` to the range and `/history/{route}` to the history.
 - `internal/bundle` puts the page's three parts together, and `internal/indoor` turns each stored sensor into a row.
 - `internal/climatehistory` has the history parts: `RoutePathParser` and `MapRouteRegistry` turn the path into a `Query`, `DataProvider` reads both tables over the window from an injected clock, and `KeyedOutputTransformer` merges the two sides, earliest first.
-- [christianbrown-database-go](https://github.com/christianjbrown/christianbrown-database-go) does the SQL: the sensors, the current weather and the grouped `MIN`/`MAX` history queries.
+- `internal/historyrange` has the range parts: `PathWindowParser` reads and checks the window, `CappedSlicePlanner` picks raw or a slice length, and `DataProvider` reads both sides and merges them on time.
+- [christianbrown-database-go](https://github.com/christianjbrown/christianbrown-database-go) does the SQL: the sensors, the current weather and the grouped `MIN`/`MAX` history and slice queries.
 - [cloud-run-function-lib-go](https://github.com/christianjbrown/cloud-run-function-lib-go) does the auth, CORS, caching headers and envelope.
 
 ## 📄 License
