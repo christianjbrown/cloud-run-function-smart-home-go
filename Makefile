@@ -1,7 +1,7 @@
 # `make check` is everything, and .githooks/pre-push runs it. CI runs `make ci`: the same checks
-# minus vendor-check, which has to download the private christianjbrown modules and so needs
-# credentials CI does not have. CI builds from vendor/, and Go refuses a vendor/ that does not
-# match go.mod, so a forgotten `go mod vendor` still fails there.
+# minus vendor-check, which downloads every module again to compare. CI builds from vendor/,
+# and Go refuses a vendor/ that does not match go.mod, so a forgotten `go mod vendor` still
+# fails there.
 COVERAGE_PROFILE := cover.out
 REQUIRED_COVERAGE := 100.0%
 GO_FILES = $(shell find . -name '*.go' -not -path './vendor/*')
@@ -18,7 +18,7 @@ fmt:
 	@unformatted="$$(gofmt -l $(GO_FILES))"; \
 	if [ -n "$$unformatted" ]; then echo "Not gofmt'd:"; echo "$$unformatted"; exit 1; fi
 
-# The private christianjbrown modules are vendored so Cloud Build needs no GitHub token.
+# Dependencies are vendored so Cloud Build compiles exactly what was tested, with no downloads.
 # Fail if vendor/ is not exactly what go.mod asks for.
 vendor-check:
 	go mod verify

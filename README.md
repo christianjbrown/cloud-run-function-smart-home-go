@@ -4,7 +4,13 @@
 
 A tiny [Cloud Run function](https://cloud.google.com/run), in Go, that hands a smart home page everything it shows in one go: how warm and damp each room is right now (from [SmartThings](https://www.smartthings.com/) sensors), what the weather's doing outside (from the [Met Office](https://datahub.metoffice.gov.uk/)), and how both have been lately.
 
-It never talks to SmartThings or the Met Office itself. Other things write to the database (the hub's readings arrive through their own function, and a poller fetches the weather on a schedule), and this just reads it back. One request, one cold start, one thing to keep an eye on 🙂
+It never talks to SmartThings or the Met Office itself. Other things write to the database (the hub's readings arrive through their own function, and a poller fetches the weather on a schedule), and this just reads it back.
+
+The rest of the indoor half lives next door:
+
+- [smartthings-edge-climate-drivers](https://github.com/christianjbrown/smartthings-edge-climate-drivers): hub drivers that send every reading to your home network
+- [smartthings-relay](https://github.com/christianjbrown/smartthings-relay): a little Pi app that batches them up for the cloud
+- [cloud-run-function-smartthings-readings-php](https://github.com/christianjbrown/cloud-run-function-smartthings-readings-php): the function that files them into the database One request, one cold start, one thing to keep an eye on 🙂
 
 ## 🛣️ Routes
 
@@ -71,7 +77,7 @@ The full contract is in [`openapi.yaml`](openapi.yaml), and the tests check real
 | `USE_CACHE_TTL`, `USE_CACHE_BUT_REQUEST_TTL`, `USE_CACHE_IF_ERROR_TTL`, `SURROGATE_KEY` | | CDN caching. |
 | `DEBUG` | | `true` for real error messages. |
 
-The shared ones are described in `cloud-run-function-lib-go`.
+The shared ones are described in [cloud-run-function-lib-go](https://github.com/christianjbrown/cloud-run-function-lib-go).
 
 ## 💻 Running it locally
 
@@ -113,7 +119,9 @@ npm run docs:preview
 
 Merging to `main` runs CI, then `deploy.yml`: it deploys `get-smart-home` (runtime `go127`, `europe-west1`) through Workload Identity Federation, attaches Cloud SQL the first time, smoke-tests the new revision, purges Fastly by surrogate key, and puts traffic back on the previous revision if the smoke test fails.
 
-The private `christianjbrown` modules are **vendored**, so Cloud Build never needs a GitHub token. After changing a dependency, run `go mod vendor` and commit `vendor/`; `make check` fails if you forget.
+To run it from your own copy, give the repo these Actions variables: `GCP_PROJECT_ID`, `GCP_WIF_POOL`, `GCP_WIF_PROVIDER`, `GCP_SERVICE_ACCOUNT`, `GCP_CLOUD_FUNCTION_ENDPOINT`, `GCP_CLOUD_SQL_INSTANCE`, `REQUIRED_ORIGIN` and `FASTLY_SERVICE_ID`. It also needs the `FASTLY_REQUIRED_HEADER_VALUE` and `FASTLY_PURGE_API_KEY` secrets, and Secret Manager needs `CHRISTIANBROWN_DATABASE_DSN` and `FASTLY_REQUIRED_HEADER_VALUE`. Without `GCP_PROJECT_ID` the deploy simply skips itself, so a fork's CI stays green 🍴
+
+Dependencies are **vendored**, so Cloud Build compiles exactly what CI tested without downloading anything. After changing a dependency, run `go mod vendor` and commit `vendor/`; `make check` fails if you forget.
 
 ## 🧱 How it fits together
 
@@ -122,8 +130,8 @@ The private `christianjbrown` modules are **vendored**, so Cloud Build never nee
 - `internal/routing` sends `/` to the bundle and `/history/{route}` to the history.
 - `internal/bundle` puts the page's three parts together, and `internal/indoor` turns each stored sensor into a row.
 - `internal/climatehistory` has the history parts: `RoutePathParser` and `MapRouteRegistry` turn the path into a `Query`, `DataProvider` reads both tables over the window from an injected clock, and `KeyedOutputTransformer` merges the two sides, earliest first.
-- `christianbrown-database-go` does the SQL: the sensors, the current weather and the grouped `MIN`/`MAX` history queries.
-- `cloud-run-function-lib-go` does the auth, CORS, caching headers and envelope.
+- [christianbrown-database-go](https://github.com/christianjbrown/christianbrown-database-go) does the SQL: the sensors, the current weather and the grouped `MIN`/`MAX` history queries.
+- [cloud-run-function-lib-go](https://github.com/christianjbrown/cloud-run-function-lib-go) does the auth, CORS, caching headers and envelope.
 
 ## 📄 License
 
