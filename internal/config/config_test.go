@@ -28,7 +28,7 @@ func TestTransformPassesOnTheLibError(t *testing.T) {
 func TestTransformUsesTheDefaults(t *testing.T) {
 	config, err := transform(cloudrunfunction.Env{EnvDatabaseDSN: "dsn", cloudrunfunction.EnvKRevision: "rev", cloudrunfunction.EnvDebug: "true"})
 	if err != nil || config.DatabaseDSN != "dsn" || config.Function.KRevision != "rev" || !config.Function.Debug ||
-		config.IndoorStaleAfter != DefaultIndoorStaleAfter || config.BundleHistoryRoute != DefaultBundleHistoryRoute {
+		config.IndoorStaleAfter != DefaultIndoorStaleAfter || config.BundleHistoryRoute != DefaultBundleHistoryRoute || config.BundleHistory != DefaultBundleHistory {
 		t.Fatalf("got %+v %v", config, err)
 	}
 }
@@ -39,9 +39,10 @@ func TestTransformReadsTheSettings(t *testing.T) {
 		cloudrunfunction.EnvKRevision: "rev",
 		EnvIndoorStaleAfterSeconds:    "3600",
 		EnvBundleHistoryRoute:         "daily-1-month",
+		EnvBundleHistorySeconds:       "86400",
 		EnvKService:                   "sample-service",
 	})
-	if err != nil || config.IndoorStaleAfter != time.Hour || config.BundleHistoryRoute != "daily-1-month" || config.ServiceName != "sample-service" {
+	if err != nil || config.IndoorStaleAfter != time.Hour || config.BundleHistoryRoute != "daily-1-month" || config.BundleHistory != 24*time.Hour || config.ServiceName != "sample-service" {
 		t.Fatalf("got %+v %v", config, err)
 	}
 }
@@ -79,9 +80,10 @@ func TestTransformReadsTheRangeSettings(t *testing.T) {
 
 func TestTransformRefusesBadRangeSettings(t *testing.T) {
 	for key, message := range map[string]string{
-		EnvRangeMaxSeconds:    `HISTORY_RANGE_MAX_SECONDS is not a positive whole number of seconds: "0"`,
-		EnvRangeRawMaxSeconds: `HISTORY_RANGE_RAW_MAX_SECONDS is not a positive whole number of seconds: "0"`,
-		EnvRangeMaxSlices:     `HISTORY_RANGE_MAX_SLICES is not a positive whole number: "0"`,
+		EnvBundleHistorySeconds: `BUNDLE_HISTORY_SECONDS is not a positive whole number of seconds: "0"`,
+		EnvRangeMaxSeconds:      `HISTORY_RANGE_MAX_SECONDS is not a positive whole number of seconds: "0"`,
+		EnvRangeRawMaxSeconds:   `HISTORY_RANGE_RAW_MAX_SECONDS is not a positive whole number of seconds: "0"`,
+		EnvRangeMaxSlices:       `HISTORY_RANGE_MAX_SLICES is not a positive whole number: "0"`,
 	} {
 		_, err := transform(cloudrunfunction.Env{EnvDatabaseDSN: "dsn", cloudrunfunction.EnvKRevision: "rev", key: "0"})
 		if err == nil || err.Error() != message {

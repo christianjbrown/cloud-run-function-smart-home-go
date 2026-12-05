@@ -93,6 +93,7 @@ func testConfig() config.Config {
 	return config.Config{
 		IndoorStaleAfter:   24 * time.Hour,
 		BundleHistoryRoute: config.DefaultBundleHistoryRoute,
+		BundleHistory:      config.DefaultBundleHistory,
 		Range:              config.RangeConfig{MaxSpan: config.DefaultRangeMax, RawMaxSpan: config.DefaultRangeRawMax, MaxSlices: config.DefaultRangeMaxSlices},
 		ServiceName:        "get-smart-home",
 		Function: cloudrunfunction.FunctionConfig{
@@ -244,7 +245,34 @@ func TestBundleResponse(t *testing.T) {
                 "outsideMinHumidity": null,
                 "outsideMaxHumidity": null
             }
-        ]
+        ],
+        "historyRange": {
+            "sliceSeconds": 3600,
+            "points": [
+                {
+                    "t": 1784566993,
+                    "insideMinTemp": 21.4,
+                    "insideMaxTemp": 21.4,
+                    "insideMinHumidity": 58,
+                    "insideMaxHumidity": 58,
+                    "outsideMinTemp": null,
+                    "outsideMaxTemp": null,
+                    "outsideMinHumidity": null,
+                    "outsideMaxHumidity": null
+                },
+                {
+                    "t": 1784567044,
+                    "insideMinTemp": null,
+                    "insideMaxTemp": null,
+                    "insideMinHumidity": null,
+                    "insideMaxHumidity": null,
+                    "outsideMinTemp": 12.3,
+                    "outsideMaxTemp": 12.3,
+                    "outsideMinHumidity": null,
+                    "outsideMaxHumidity": null
+                }
+            ]
+        }
     },
     "success": true,
     "timestamp_iso8601": "2026-07-20T18:19:48+00:00",

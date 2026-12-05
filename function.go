@@ -106,14 +106,14 @@ func NewSmartHomeHandler(settings config.Config, readers Readers, clock cloudrun
 		database.TableMetOfficeWeather,
 	)
 
-	historyRange := historyrange.NewDataProvider(
+	rangeReader := historyrange.NewSliceReader(
 		readers.Slices,
-		historyrange.NewPathWindowParser(settings.Range.MaxSpan),
 		historyrange.NewCappedSlicePlanner(settings.Range.RawMaxSpan, settings.Range.MaxSlices),
 		climatehistory.TwoDecimalRounder{},
 		database.TableSmartThingsClimate,
 		database.TableMetOfficeWeather,
 	)
+	historyRange := historyrange.NewDataProvider(historyrange.NewPathWindowParser(settings.Range.MaxSpan), rangeReader)
 
 	page := bundle.NewProvider(
 		indoor.NewSensorReader(readers.Sensors, clock, settings.IndoorStaleAfter),
@@ -121,6 +121,8 @@ func NewSmartHomeHandler(settings config.Config, readers Readers, clock cloudrun
 		history,
 		settings.BundleHistoryRoute,
 		bundleQuery,
+		rangeReader,
+		historyrange.NewTrailingWindow(clock, settings.BundleHistory),
 	)
 
 	// One clock for the window, the staleness and the envelope's timestamps.

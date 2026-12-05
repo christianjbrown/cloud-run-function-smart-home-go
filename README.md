@@ -18,7 +18,8 @@ The rest of the indoor half lives next door:
 
 - `indoor`: every sensor's latest temperature and humidity, sorted by name, with anything older than a day flagged `stale`.
 - `weather`: the current weather exactly as the poller stored it, plus `weatherRecordedAt`, when it was fetched. Both are `null` until the poller has run.
-- `history` and `historyRoute`: the chart's first view, so it needs no request of its own.
+- `historyRange`: the chart's first view, the last 30 days up to the next hour, shaped exactly like a `/history/range` answer, so it needs no request of its own.
+- `history` and `historyRoute`: the same view the old way, kept until the site has moved over.
 
 Change the chart's range and it asks for `/history/{route}`, where the route picks a resolution and how far back to look:
 
@@ -96,6 +97,7 @@ The full contract is in [`openapi.yaml`](openapi.yaml), and the tests check real
 | `HISTORY_RANGE_MAX_SECONDS` | | The longest window `/history/range` reads. A year and a day if you leave it out. |
 | `HISTORY_RANGE_RAW_MAX_SECONDS` | | The longest window it answers reading by reading. A fortnight if you leave it out. |
 | `HISTORY_RANGE_MAX_SLICES` | | How many slices a longer window gets at most. 1,000 if you leave it out. |
+| `BUNDLE_HISTORY_SECONDS` | | How far back `historyRange` in `/` reaches. 30 days if you leave it out. |
 | `K_REVISION` | ✅ | Cloud Run sets it. Locally, set it to anything. |
 | `REQUIRED_HEADER_KEY` / `REQUIRED_HEADER_VALUE` | | Only serve requests carrying this header. |
 | `REQUIRED_ORIGIN` / `ALLOW_LOCAL_ORIGINS` | | CORS. |

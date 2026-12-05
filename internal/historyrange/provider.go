@@ -1,6 +1,7 @@
 package historyrange
 
 import (
+	"context"
 	"net/http"
 	"slices"
 
@@ -29,19 +30,50 @@ type Response struct {
 	Points       []Point `json:"points"`
 }
 
-// DataProvider reads both sides of the window in the path and merges them.
-type DataProvider struct {
+// Reader reads both sides of a window and merges them.
+type Reader interface {
+	Read(ctx context.Context, window Window) (Response, error)
+}
+
+// SliceReader reads each side with a slice reader, grouped as the planner decides.
+type SliceReader struct {
 	reader       database.ClimateSliceReader
-	parser       WindowParser
 	planner      SlicePlanner
 	rounder      climatehistory.ValueRounder
 	insideTable  string
 	outsideTable string
 }
 
-// NewDataProvider returns a provider that reads insideTable and outsideTable with reader.
-func NewDataProvider(reader database.ClimateSliceReader, parser WindowParser, planner SlicePlanner, rounder climatehistory.ValueRounder, insideTable string, outsideTable string) *DataProvider {
-	return &DataProvider{reader: reader, parser: parser, planner: planner, rounder: rounder, insideTable: insideTable, outsideTable: outsideTable}
+// NewSliceReader returns a reader over insideTable and outsideTable.
+func NewSliceReader(reader database.ClimateSliceReader, planner SlicePlanner, rounder climatehistory.ValueRounder, insideTable string, outsideTable string) *SliceReader {
+	return &SliceReader{reader: reader, planner: planner, rounder: rounder, insideTable: insideTable, outsideTable: outsideTable}
+}
+
+// Read returns the merged points for the window.
+func (r *SliceReader) Read(ctx context.Context, window Window) (Response, error) {
+	sliceSeconds := r.planner.Plan(window)
+	inside, err := r.reader.ReadSlices(ctx, r.insideTable, sliceSeconds, window.From, window.To)
+	if err != nil {
+		return Response{}, err
+	}
+
+	outside, err := r.reader.ReadSlices(ctx, r.outsideTable, sliceSeconds, window.From, window.To)
+	if err != nil {
+		return Response{}, err
+	}
+
+	return Response{SliceSeconds: sliceSeconds, Points: r.merge(inside, outside)}, nil
+}
+
+// DataProvider answers the range route: the window in the path, read by reader.
+type DataProvider struct {
+	parser WindowParser
+	reader Reader
+}
+
+// NewDataProvider returns a provider that parses the path with parser and reads with reader.
+func NewDataProvider(parser WindowParser, reader Reader) *DataProvider {
+	return &DataProvider{parser: parser, reader: reader}
 }
 
 // GetData returns the merged points for the window in the request path.
@@ -51,22 +83,16 @@ func (p *DataProvider) GetData(request *http.Request) (any, error) {
 		return nil, err
 	}
 
-	sliceSeconds := p.planner.Plan(window)
-	inside, err := p.reader.ReadSlices(request.Context(), p.insideTable, sliceSeconds, window.From, window.To)
+	response, err := p.reader.Read(request.Context(), window)
 	if err != nil {
 		return nil, err
 	}
 
-	outside, err := p.reader.ReadSlices(request.Context(), p.outsideTable, sliceSeconds, window.From, window.To)
-	if err != nil {
-		return nil, err
-	}
-
-	return Response{SliceSeconds: sliceSeconds, Points: p.merge(inside, outside)}, nil
+	return response, nil
 }
 
 // merge joins the two sides on their start time, earliest first.
-func (p *DataProvider) merge(inside []database.ClimateSlice, outside []database.ClimateSlice) []Point {
+func (r *SliceReader) merge(inside []database.ClimateSlice, outside []database.ClimateSlice) []Point {
 	points := map[int64]*Point{}
 	pointAt := func(start int64) *Point {
 		if points[start] == nil {
@@ -78,18 +104,18 @@ func (p *DataProvider) merge(inside []database.ClimateSlice, outside []database.
 
 	for _, slice := range inside {
 		point := pointAt(slice.Start)
-		point.InsideMinTemp = p.rounder.Round(slice.MinTemperature)
-		point.InsideMaxTemp = p.rounder.Round(slice.MaxTemperature)
-		point.InsideMinHumidity = p.rounder.Round(slice.MinHumidity)
-		point.InsideMaxHumidity = p.rounder.Round(slice.MaxHumidity)
+		point.InsideMinTemp = r.rounder.Round(slice.MinTemperature)
+		point.InsideMaxTemp = r.rounder.Round(slice.MaxTemperature)
+		point.InsideMinHumidity = r.rounder.Round(slice.MinHumidity)
+		point.InsideMaxHumidity = r.rounder.Round(slice.MaxHumidity)
 	}
 
 	for _, slice := range outside {
 		point := pointAt(slice.Start)
-		point.OutsideMinTemp = p.rounder.Round(slice.MinTemperature)
-		point.OutsideMaxTemp = p.rounder.Round(slice.MaxTemperature)
-		point.OutsideMinHumidity = p.rounder.Round(slice.MinHumidity)
-		point.OutsideMaxHumidity = p.rounder.Round(slice.MaxHumidity)
+		point.OutsideMinTemp = r.rounder.Round(slice.MinTemperature)
+		point.OutsideMaxTemp = r.rounder.Round(slice.MaxTemperature)
+		point.OutsideMinHumidity = r.rounder.Round(slice.MinHumidity)
+		point.OutsideMaxHumidity = r.rounder.Round(slice.MaxHumidity)
 	}
 
 	starts := make([]int64, 0, len(points))
