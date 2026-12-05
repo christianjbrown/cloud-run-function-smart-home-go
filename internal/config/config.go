@@ -17,9 +17,6 @@ const (
 	// EnvKService is the service name Cloud Run sets, which a request through the Cloud Functions
 	// URL keeps at the start of its path.
 	EnvKService = "K_SERVICE"
-	// EnvBundleHistoryRoute is the history route the page bundle carries, so the chart's first
-	// view needs no request of its own.
-	EnvBundleHistoryRoute = "BUNDLE_HISTORY_ROUTE"
 	// EnvBundleHistorySeconds is how far back the window the page bundle carries reaches.
 	EnvBundleHistorySeconds = "BUNDLE_HISTORY_SECONDS"
 	// EnvRangeMaxSeconds is the longest window /history/range/{from}/{to} will read.
@@ -31,8 +28,6 @@ const (
 
 	// DefaultIndoorStaleAfter is a day, as the SmartThings function flagged it.
 	DefaultIndoorStaleAfter = 24 * time.Hour
-	// DefaultBundleHistoryRoute is the chart's default view on the page.
-	DefaultBundleHistoryRoute = "hourly-1-month"
 	// DefaultBundleHistory is 30 days: hourly slices, the chart's first view.
 	DefaultBundleHistory = 30 * 24 * time.Hour
 	// DefaultRangeMax is a year and a day, so a year ending on the hour always fits.
@@ -49,13 +44,12 @@ const (
 
 // Config is everything the function is configured with.
 type Config struct {
-	DatabaseDSN        string
-	IndoorStaleAfter   time.Duration
-	BundleHistoryRoute string
-	BundleHistory      time.Duration
-	Range              RangeConfig
-	ServiceName        string
-	Function           cloudrunfunction.FunctionConfig
+	DatabaseDSN      string
+	IndoorStaleAfter time.Duration
+	BundleHistory    time.Duration
+	Range            RangeConfig
+	ServiceName      string
+	Function         cloudrunfunction.FunctionConfig
 }
 
 // RangeConfig limits what /history/range/{from}/{to} reads.
@@ -88,11 +82,6 @@ func (t *Transformer) Transform(env cloudrunfunction.Env) (Config, error) {
 		return Config{}, err
 	}
 
-	route := env[EnvBundleHistoryRoute]
-	if route == "" {
-		route = DefaultBundleHistoryRoute
-	}
-
 	bundleHistory, err := secondsOrDefault(env, EnvBundleHistorySeconds, DefaultBundleHistory)
 	if err != nil {
 		return Config{}, err
@@ -108,7 +97,7 @@ func (t *Transformer) Transform(env cloudrunfunction.Env) (Config, error) {
 		return Config{}, err
 	}
 
-	return Config{DatabaseDSN: dsn, IndoorStaleAfter: staleAfter, BundleHistoryRoute: route, BundleHistory: bundleHistory, Range: rangeConfig, ServiceName: env[EnvKService], Function: functionConfig}, nil
+	return Config{DatabaseDSN: dsn, IndoorStaleAfter: staleAfter, BundleHistory: bundleHistory, Range: rangeConfig, ServiceName: env[EnvKService], Function: functionConfig}, nil
 }
 
 func secondsOrDefault(env cloudrunfunction.Env, key string, fallback time.Duration) (time.Duration, error) {

@@ -3,7 +3,6 @@
 package smarthome
 
 import (
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -12,42 +11,26 @@ import (
 	database "github.com/christianjbrown/christianbrown-database-go"
 	cloudrunfunction "github.com/christianjbrown/cloud-run-function-lib-go"
 	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/bundle"
-	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/climatehistory"
 	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/config"
 	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/historyrange"
 	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/indoor"
+	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/rounding"
 	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/routing"
 )
 
 const (
 	// EntryPoint is the name the deploy's entry_point points at.
 	EntryPoint = "Run"
-
-	errorUnknownBundleRouteFormat = "%s %q is not a history route"
 )
 
 func init() {
 	functions.HTTP(EntryPoint, NewHandler(cloudrunfunction.NewEnv(os.Environ()), os.Stderr).ServeHTTP)
 }
 
-// Routes is the curated whitelist of {resolution}-{lookback}. Hourly stops at a month, because
-// longer hourly windows return too many buckets.
-func Routes() climatehistory.MapRouteRegistry {
-	return climatehistory.MapRouteRegistry{
-		"hourly-day":     {Resolution: database.ResolutionHourly, Lookback: climatehistory.Lookback{Days: 1}},
-		"hourly-1-month": {Resolution: database.ResolutionHourly, Lookback: climatehistory.Lookback{Months: 1}},
-		"daily-1-month":  {Resolution: database.ResolutionDaily, Lookback: climatehistory.Lookback{Months: 1}},
-		"daily-3-month":  {Resolution: database.ResolutionDaily, Lookback: climatehistory.Lookback{Months: 3}},
-		"daily-6-month":  {Resolution: database.ResolutionDaily, Lookback: climatehistory.Lookback{Months: 6}},
-		"daily-12-month": {Resolution: database.ResolutionDaily, Lookback: climatehistory.Lookback{Years: 1}},
-	}
-}
-
 // Readers are the things the function reads from the database.
 type Readers struct {
 	Sensors database.SensorLister
 	Weather database.CurrentWeatherReader
-	History database.ClimateHistoryReader
 	Slices  database.ClimateSliceReader
 }
 
@@ -74,42 +57,18 @@ func NewHandler(env cloudrunfunction.Env, errorLog io.Writer) http.Handler {
 	readers := Readers{
 		Sensors: database.NewSQLSensorLister(db),
 		Weather: database.NewSQLCurrentWeatherReader(db),
-		History: database.NewDefaultClimateHistoryReader(db),
 		Slices:  database.NewDefaultClimateSliceReader(db),
 	}
 
-	handler, err := NewSmartHomeHandler(settings, readers, cloudrunfunction.SystemClock{}, errorLog)
-	if err != nil {
-		logger.Log(err)
-
-		return cloudrunfunction.NewStartupFailureHandler(responder, &settings.Function)
-	}
-
-	return handler
+	return NewSmartHomeHandler(settings, readers, cloudrunfunction.SystemClock{}, errorLog)
 }
 
-// NewSmartHomeHandler wires the function around its readers and a clock. It fails when the
-// configured bundle history route is not one of the routes.
-func NewSmartHomeHandler(settings config.Config, readers Readers, clock cloudrunfunction.Clock, errorLog io.Writer) (http.Handler, error) {
-	routes := Routes()
-	bundleQuery, found := routes.Find(settings.BundleHistoryRoute)
-	if !found {
-		return nil, fmt.Errorf(errorUnknownBundleRouteFormat, config.EnvBundleHistoryRoute, settings.BundleHistoryRoute)
-	}
-
-	history := climatehistory.NewDataProvider(
-		readers.History,
-		climatehistory.NewRoutePathParser(routes),
-		climatehistory.NewKeyedOutputTransformer(climatehistory.DateHourKeyGenerator{}, climatehistory.TwoDecimalRounder{}),
-		clock,
-		database.TableSmartThingsClimate,
-		database.TableMetOfficeWeather,
-	)
-
+// NewSmartHomeHandler wires the function around its readers and a clock.
+func NewSmartHomeHandler(settings config.Config, readers Readers, clock cloudrunfunction.Clock, errorLog io.Writer) http.Handler {
 	rangeReader := historyrange.NewSliceReader(
 		readers.Slices,
 		historyrange.NewCappedSlicePlanner(settings.Range.RawMaxSpan, settings.Range.MaxSlices),
-		climatehistory.TwoDecimalRounder{},
+		rounding.TwoDecimalRounder{},
 		database.TableSmartThingsClimate,
 		database.TableMetOfficeWeather,
 	)
@@ -118,9 +77,6 @@ func NewSmartHomeHandler(settings config.Config, readers Readers, clock cloudrun
 	page := bundle.NewProvider(
 		indoor.NewSensorReader(readers.Sensors, clock, settings.IndoorStaleAfter),
 		readers.Weather,
-		history,
-		settings.BundleHistoryRoute,
-		bundleQuery,
 		rangeReader,
 		historyrange.NewTrailingWindow(clock, settings.BundleHistory),
 	)
@@ -134,10 +90,10 @@ func NewSmartHomeHandler(settings config.Config, readers Readers, clock cloudrun
 	)
 
 	return cloudrunfunction.NewCloudRunFunction(
-		routing.NewPathRouter(page, history, historyRange, settings.ServiceName),
+		routing.NewPathRouter(page, historyRange, settings.ServiceName),
 		settings.Function,
 		cloudrunfunction.HeaderRequestAuthorizer{},
 		responder,
 		cloudrunfunction.NewWriterErrorLogger(errorLog),
-	), nil
+	)
 }

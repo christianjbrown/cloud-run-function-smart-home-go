@@ -19,7 +19,6 @@ import (
 
 	database "github.com/christianjbrown/christianbrown-database-go"
 	cloudrunfunction "github.com/christianjbrown/cloud-run-function-lib-go"
-	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/climatehistory"
 	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/config"
 	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/routing"
 )
@@ -54,15 +53,6 @@ func (s stubWeather) Read(context.Context) (*database.CurrentWeather, error) {
 	return s.weather, nil
 }
 
-type stubReader struct {
-	buckets map[string][]database.ClimateBucket
-	err     error
-}
-
-func (r stubReader) Read(_ context.Context, table string, _ database.Resolution, _ time.Time, _ time.Time) ([]database.ClimateBucket, error) {
-	return r.buckets[table], r.err
-}
-
 type stubSliceReader struct {
 	slices map[string][]database.ClimateSlice
 	err    error
@@ -83,19 +73,14 @@ func floatPointer(value float64) *float64 {
 	return &value
 }
 
-func intPointer(value int) *int {
-	return &value
-}
-
 func testConfig() config.Config {
 	ttl := 300
 
 	return config.Config{
-		IndoorStaleAfter:   24 * time.Hour,
-		BundleHistoryRoute: config.DefaultBundleHistoryRoute,
-		BundleHistory:      config.DefaultBundleHistory,
-		Range:              config.RangeConfig{MaxSpan: config.DefaultRangeMax, RawMaxSpan: config.DefaultRangeRawMax, MaxSlices: config.DefaultRangeMaxSlices},
-		ServiceName:        "get-smart-home",
+		IndoorStaleAfter: 24 * time.Hour,
+		BundleHistory:    config.DefaultBundleHistory,
+		Range:            config.RangeConfig{MaxSpan: config.DefaultRangeMax, RawMaxSpan: config.DefaultRangeRawMax, MaxSlices: config.DefaultRangeMaxSlices},
+		ServiceName:      "get-smart-home",
 		Function: cloudrunfunction.FunctionConfig{
 			KRevision:           "get-smart-home-00001-abc",
 			RequiredHeaderKey:   testHeaderKey,
@@ -107,7 +92,7 @@ func testConfig() config.Config {
 	}
 }
 
-func sampleReaders(history database.ClimateHistoryReader) Readers {
+func sampleReaders(slices database.ClimateSliceReader) Readers {
 	recordedAt := testNow.Add(-10 * time.Minute)
 	label, room := "Sample sensor", "Sample room"
 	temperature, temperatureAt := 20.5, testNow.Add(-time.Hour)
@@ -115,32 +100,14 @@ func sampleReaders(history database.ClimateHistoryReader) Readers {
 	return Readers{
 		Sensors: stubSensors{sensors: []database.Sensor{{DeviceID: "1", Label: &label, Room: &room, Temperature: &temperature, TemperatureAt: &temperatureAt}}},
 		Weather: stubWeather{weather: &database.CurrentWeather{Payload: json.RawMessage(`{"temp":12.3,"humidity":81}`), RecordedAt: &recordedAt}},
-		History: history,
-		Slices:  sampleSliceReader(),
+		Slices:  slices,
 	}
 }
 
 func handlerFor(t *testing.T, readers Readers, errorLog io.Writer) http.Handler {
 	t.Helper()
 
-	handler, err := NewSmartHomeHandler(testConfig(), readers, fixedClock{}, errorLog)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	return handler
-}
-
-func sampleReader() stubReader {
-	return stubReader{buckets: map[string][]database.ClimateBucket{
-		database.TableSmartThingsClimate: {
-			{Date: "2026-07-19", Hour: intPointer(9), MinTemperature: floatPointer(19.3), MaxTemperature: floatPointer(24.1), MinHumidity: floatPointer(41.2), MaxHumidity: floatPointer(58.7)},
-		},
-		database.TableMetOfficeWeather: {
-			{Date: "2026-07-19", Hour: intPointer(9), MinTemperature: floatPointer(11.8), MaxTemperature: floatPointer(22.6), MinHumidity: floatPointer(44), MaxHumidity: floatPointer(89)},
-			{Date: "2026-07-19", Hour: intPointer(10), MinTemperature: floatPointer(12), MaxTemperature: floatPointer(13)},
-		},
-	}}
+	return NewSmartHomeHandler(testConfig(), readers, fixedClock{}, errorLog)
 }
 
 func get(handler http.Handler, path string, authorized bool) *httptest.ResponseRecorder {
@@ -166,42 +133,8 @@ func decode(t *testing.T, recorder *httptest.ResponseRecorder) map[string]any {
 	return body
 }
 
-func TestDailyResponse(t *testing.T) {
-	recorder := get(handlerFor(t, sampleReaders(sampleReader()), os.Stderr), "/history/daily-1-month", true)
-
-	want := `{
-    "data": [
-        {
-            "date": "2026-07-19",
-            "insideMaxTemp": 24.1,
-            "insideMinTemp": 19.3,
-            "insideMinHumidity": 41.2,
-            "insideMaxHumidity": 58.7,
-            "outsideMaxTemp": 13,
-            "outsideMinTemp": 12,
-            "outsideMinHumidity": null,
-            "outsideMaxHumidity": null
-        }
-    ],
-    "success": true,
-    "timestamp_iso8601": "2026-07-20T18:19:48+00:00",
-    "timestamp_unix": 1784571588,
-    "version": "get-smart-home-00001-abc"
-}
-`
-	// Both outside rows share a daily key, so the later one wins, as PHP's array_combine did.
-	if recorder.Code != http.StatusOK || recorder.Body.String() != want {
-		t.Fatalf("got %d %s", recorder.Code, recorder.Body.String())
-	}
-
-	header := recorder.Header()
-	if header.Get(cloudrunfunction.HeaderSurrogateKey) != "get-smart-home" || header.Get(cloudrunfunction.HeaderCacheControl) != "s-maxage=300, max-age=300" {
-		t.Fatalf("headers %v", header)
-	}
-}
-
 func TestBundleResponse(t *testing.T) {
-	recorder := get(handlerFor(t, sampleReaders(sampleReader()), os.Stderr), "/get-smart-home", true)
+	recorder := get(handlerFor(t, sampleReaders(sampleSliceReader()), os.Stderr), "/get-smart-home", true)
 
 	want := `{
     "data": {
@@ -219,33 +152,6 @@ func TestBundleResponse(t *testing.T) {
             "humidity": 81
         },
         "weatherRecordedAt": 1784570988,
-        "historyRoute": "hourly-1-month",
-        "history": [
-            {
-                "date": "2026-07-19",
-                "hour": 9,
-                "insideMaxTemp": 24.1,
-                "insideMinTemp": 19.3,
-                "insideMinHumidity": 41.2,
-                "insideMaxHumidity": 58.7,
-                "outsideMaxTemp": 22.6,
-                "outsideMinTemp": 11.8,
-                "outsideMinHumidity": 44,
-                "outsideMaxHumidity": 89
-            },
-            {
-                "date": "2026-07-19",
-                "hour": 10,
-                "insideMaxTemp": null,
-                "insideMinTemp": null,
-                "insideMinHumidity": null,
-                "insideMaxHumidity": null,
-                "outsideMaxTemp": 13,
-                "outsideMinTemp": 12,
-                "outsideMinHumidity": null,
-                "outsideMaxHumidity": null
-            }
-        ],
         "historyRange": {
             "sliceSeconds": 3600,
             "points": [
@@ -286,7 +192,7 @@ func TestBundleResponse(t *testing.T) {
 }
 
 func TestRangeResponse(t *testing.T) {
-	recorder := get(handlerFor(t, sampleReaders(sampleReader()), os.Stderr), "/get-smart-home/history/range/1784563200/1784649600", true)
+	recorder := get(handlerFor(t, sampleReaders(sampleSliceReader()), os.Stderr), "/get-smart-home/history/range/1784563200/1784649600", true)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("got %d %s", recorder.Code, recorder.Body.String())
 	}
@@ -301,7 +207,7 @@ func TestRangeResponse(t *testing.T) {
 
 func TestBundleSensorErrorIsHidden(t *testing.T) {
 	var logged bytes.Buffer
-	readers := sampleReaders(sampleReader())
+	readers := sampleReaders(sampleSliceReader())
 	readers.Sensors = stubSensors{err: errors.New("sensors table gone")}
 	recorder := get(handlerFor(t, readers, &logged), "/", true)
 
@@ -310,46 +216,18 @@ func TestBundleSensorErrorIsHidden(t *testing.T) {
 	}
 }
 
-func TestAnUnknownBundleRouteIsRefused(t *testing.T) {
-	settings := testConfig()
-	settings.BundleHistoryRoute = "weekly"
+func TestEmptyWindowHasNoPoints(t *testing.T) {
+	body := decode(t, get(handlerFor(t, sampleReaders(stubSliceReader{}), os.Stderr), "/history/range/1784563200/1784649600", true))
 
-	if _, err := NewSmartHomeHandler(settings, sampleReaders(stubReader{}), fixedClock{}, os.Stderr); err == nil || err.Error() != `BUNDLE_HISTORY_ROUTE "weekly" is not a history route` {
-		t.Fatalf("got %v", err)
-	}
-}
-
-func TestNewHandlerWithAnUnknownBundleRoute(t *testing.T) {
-	var logged bytes.Buffer
-	env := cloudrunfunction.Env{cloudrunfunction.EnvKRevision: "rev", config.EnvDatabaseDSN: "mysql://user:pw@localhost/schema", config.EnvBundleHistoryRoute: "weekly"}
-	recorder := get(NewHandler(env, &logged), "/", true)
-
-	if recorder.Code != http.StatusInternalServerError || decode(t, recorder)[cloudrunfunction.ResponseKeyVersion] != "rev" || !strings.Contains(logged.String(), "weekly") {
-		t.Fatalf("got %d %s %q", recorder.Code, recorder.Body.String(), logged.String())
-	}
-}
-
-func TestEveryRouteAnswers(t *testing.T) {
-	handler := handlerFor(t, sampleReaders(sampleReader()), os.Stderr)
-
-	for route := range Routes() {
-		if recorder := get(handler, "/history/"+route, true); recorder.Code != http.StatusOK {
-			t.Errorf("%s: %d", route, recorder.Code)
-		}
-	}
-}
-
-func TestEmptyWindowLeavesOutData(t *testing.T) {
-	body := decode(t, get(handlerFor(t, sampleReaders(stubReader{}), os.Stderr), "/history/daily-12-month", true))
-
-	if _, hasData := body[cloudrunfunction.ResponseKeyData]; hasData || body[cloudrunfunction.ResponseKeySuccess] != true {
+	data := body[cloudrunfunction.ResponseKeyData].(map[string]any)
+	if points := data["points"].([]any); len(points) != 0 || body[cloudrunfunction.ResponseKeySuccess] != true {
 		t.Fatalf("got %v", body)
 	}
 }
 
 func TestDatabaseErrorIsHidden(t *testing.T) {
 	var logged bytes.Buffer
-	recorder := get(handlerFor(t, sampleReaders(stubReader{err: errors.New("dial unix: no such file")}), &logged), "/history/daily-1-month", true)
+	recorder := get(handlerFor(t, sampleReaders(stubSliceReader{err: errors.New("dial unix: no such file")}), &logged), "/history/range/1784563200/1784649600", true)
 
 	if recorder.Code != http.StatusInternalServerError || decode(t, recorder)[cloudrunfunction.ResponseKeyError] != cloudrunfunction.ErrorUnhandled || !strings.Contains(logged.String(), "no such file") {
 		t.Fatalf("got %d %s %q", recorder.Code, recorder.Body.String(), logged.String())
@@ -358,7 +236,7 @@ func TestDatabaseErrorIsHidden(t *testing.T) {
 
 func TestNewHandlerWithoutTheDSN(t *testing.T) {
 	var logged bytes.Buffer
-	recorder := get(NewHandler(cloudrunfunction.Env{cloudrunfunction.EnvKRevision: "rev"}, &logged), "/history/daily-1-month", true)
+	recorder := get(NewHandler(cloudrunfunction.Env{cloudrunfunction.EnvKRevision: "rev"}, &logged), "/", true)
 
 	body := decode(t, recorder)
 	if _, hasVersion := body[cloudrunfunction.ResponseKeyVersion]; recorder.Code != http.StatusInternalServerError || hasVersion || !strings.Contains(logged.String(), "CHRISTIANBROWN_DATABASE_DSN") {
@@ -369,7 +247,7 @@ func TestNewHandlerWithoutTheDSN(t *testing.T) {
 func TestNewHandlerWithABadDSN(t *testing.T) {
 	var logged bytes.Buffer
 	env := cloudrunfunction.Env{cloudrunfunction.EnvKRevision: "rev", "CHRISTIANBROWN_DATABASE_DSN": "pgsql://user@host/schema"}
-	recorder := get(NewHandler(env, &logged), "/history/daily-1-month", true)
+	recorder := get(NewHandler(env, &logged), "/", true)
 
 	if recorder.Code != http.StatusInternalServerError || decode(t, recorder)[cloudrunfunction.ResponseKeyVersion] != "rev" || !strings.Contains(logged.String(), "pgsql") {
 		t.Fatalf("got %d %s %q", recorder.Code, recorder.Body.String(), logged.String())
@@ -384,7 +262,7 @@ func TestNewHandlerReachesTheDatabase(t *testing.T) {
 		cloudrunfunction.EnvRequiredHeaderValue: testHeaderValue,
 		"CHRISTIANBROWN_DATABASE_DSN":           "mysql://user:pw@localhost/schema?unix_socket=" + t.TempDir() + "/missing.sock",
 	}
-	recorder := get(NewHandler(env, &logged), "/history/daily-1-month", true)
+	recorder := get(NewHandler(env, &logged), "/", true)
 
 	if recorder.Code != http.StatusInternalServerError || !strings.Contains(logged.String(), "missing.sock") {
 		t.Fatalf("got %d %s %q", recorder.Code, recorder.Body.String(), logged.String())
@@ -434,45 +312,28 @@ func assertMatchesSpec(t *testing.T, document *openapi3.T, path string, recorder
 
 func TestResponsesMatchTheSpec(t *testing.T) {
 	document := loadSpec(t)
-	handler := handlerFor(t, sampleReaders(sampleReader()), os.Stderr)
+	handler := handlerFor(t, sampleReaders(sampleSliceReader()), os.Stderr)
 
-	assertMatchesSpec(t, document, "/history/daily-1-month", get(handler, "/history/daily-1-month", true))
-	assertMatchesSpec(t, document, "/history/hourly-day", get(handler, "/history/hourly-day", true))
-	assertMatchesSpec(t, document, "/history/daily-6-month", get(handlerFor(t, sampleReaders(stubReader{}), os.Stderr), "/history/daily-6-month", true))
-	assertMatchesSpec(t, document, "/history/daily-1-month", get(handler, "/history/daily-1-month", false))
-	assertMatchesSpec(t, document, "/history/daily-1-month", get(handlerFor(t, sampleReaders(stubReader{err: errors.New("down")}), os.Stderr), "/history/daily-1-month", true))
+	assertMatchesSpec(t, document, "/", get(handler, "/", false))
+	assertMatchesSpec(t, document, "/", get(handlerFor(t, sampleReaders(stubSliceReader{err: errors.New("down")}), os.Stderr), "/", true))
 
 	assertMatchesSpec(t, document, "/", get(handler, "/", true))
-	assertMatchesSpec(t, document, "/", get(handlerFor(t, Readers{Sensors: stubSensors{}, Weather: stubWeather{}, History: stubReader{}, Slices: stubSliceReader{}}, os.Stderr), "/", true))
+	assertMatchesSpec(t, document, "/", get(handlerFor(t, Readers{Sensors: stubSensors{}, Weather: stubWeather{}, Slices: stubSliceReader{}}, os.Stderr), "/", true))
 
 	rangePath := "/history/range/1784563200/1784649600"
 	assertMatchesSpec(t, document, rangePath, get(handler, rangePath, true))
-	assertMatchesSpec(t, document, rangePath, get(handlerFor(t, Readers{Sensors: stubSensors{}, Weather: stubWeather{}, History: stubReader{}, Slices: stubSliceReader{}}, os.Stderr), rangePath, true))
-	assertMatchesSpec(t, document, rangePath, get(handlerFor(t, Readers{Sensors: stubSensors{}, Weather: stubWeather{}, History: stubReader{}, Slices: stubSliceReader{err: errors.New("down")}}, os.Stderr), rangePath, true))
+	assertMatchesSpec(t, document, rangePath, get(handlerFor(t, Readers{Sensors: stubSensors{}, Weather: stubWeather{}, Slices: stubSliceReader{}}, os.Stderr), rangePath, true))
+	assertMatchesSpec(t, document, rangePath, get(handlerFor(t, Readers{Sensors: stubSensors{}, Weather: stubWeather{}, Slices: stubSliceReader{err: errors.New("down")}}, os.Stderr), rangePath, true))
 	assertMatchesSpec(t, document, "/history/range/1784563201/1784649600", get(handler, "/history/range/1784563201/1784649600", true))
 
 	badRoute := get(handler, "/history/weekly", true)
-	if badRoute.Code != http.StatusBadRequest || decode(t, badRoute)[cloudrunfunction.ResponseKeyError] != climatehistory.ErrorInvalidPath {
+	if badRoute.Code != http.StatusBadRequest || decode(t, badRoute)[cloudrunfunction.ResponseKeyError] != routing.ErrorInvalidPath {
 		t.Fatalf("got %d %s", badRoute.Code, badRoute.Body.String())
 	}
 
 	badPath := get(handler, "/weekly", true)
 	if badPath.Code != http.StatusBadRequest || decode(t, badPath)[cloudrunfunction.ResponseKeyError] != routing.ErrorInvalidPath {
 		t.Fatalf("got %d %s", badPath.Code, badPath.Body.String())
-	}
-}
-
-func TestSpecRoutesMatchTheRegistry(t *testing.T) {
-	enum := loadSpec(t).Paths.Find("/history/{route}").Get.Parameters.GetByInAndName("path", "route").Schema.Value.Enum
-
-	if len(enum) != len(Routes()) {
-		t.Fatalf("spec has %d routes, registry has %d", len(enum), len(Routes()))
-	}
-
-	for _, route := range enum {
-		if _, found := Routes().Find(route.(string)); !found {
-			t.Errorf("%s is in the spec but not the registry", route)
-		}
 	}
 }
 

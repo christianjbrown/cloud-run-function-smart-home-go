@@ -6,7 +6,7 @@ import (
 	"slices"
 
 	database "github.com/christianjbrown/christianbrown-database-go"
-	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/climatehistory"
+	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/rounding"
 )
 
 // Point is one row of the response: the inside and outside extremes at one time. Raw readings
@@ -39,13 +39,13 @@ type Reader interface {
 type SliceReader struct {
 	reader       database.ClimateSliceReader
 	planner      SlicePlanner
-	rounder      climatehistory.ValueRounder
+	rounder      rounding.ValueRounder
 	insideTable  string
 	outsideTable string
 }
 
 // NewSliceReader returns a reader over insideTable and outsideTable.
-func NewSliceReader(reader database.ClimateSliceReader, planner SlicePlanner, rounder climatehistory.ValueRounder, insideTable string, outsideTable string) *SliceReader {
+func NewSliceReader(reader database.ClimateSliceReader, planner SlicePlanner, rounder rounding.ValueRounder, insideTable string, outsideTable string) *SliceReader {
 	return &SliceReader{reader: reader, planner: planner, rounder: rounder, insideTable: insideTable, outsideTable: outsideTable}
 }
 

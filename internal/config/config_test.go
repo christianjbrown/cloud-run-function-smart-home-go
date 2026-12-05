@@ -28,7 +28,7 @@ func TestTransformPassesOnTheLibError(t *testing.T) {
 func TestTransformUsesTheDefaults(t *testing.T) {
 	config, err := transform(cloudrunfunction.Env{EnvDatabaseDSN: "dsn", cloudrunfunction.EnvKRevision: "rev", cloudrunfunction.EnvDebug: "true"})
 	if err != nil || config.DatabaseDSN != "dsn" || config.Function.KRevision != "rev" || !config.Function.Debug ||
-		config.IndoorStaleAfter != DefaultIndoorStaleAfter || config.BundleHistoryRoute != DefaultBundleHistoryRoute || config.BundleHistory != DefaultBundleHistory {
+		config.IndoorStaleAfter != DefaultIndoorStaleAfter || config.BundleHistory != DefaultBundleHistory {
 		t.Fatalf("got %+v %v", config, err)
 	}
 }
@@ -38,11 +38,10 @@ func TestTransformReadsTheSettings(t *testing.T) {
 		EnvDatabaseDSN:                "dsn",
 		cloudrunfunction.EnvKRevision: "rev",
 		EnvIndoorStaleAfterSeconds:    "3600",
-		EnvBundleHistoryRoute:         "daily-1-month",
 		EnvBundleHistorySeconds:       "86400",
 		EnvKService:                   "sample-service",
 	})
-	if err != nil || config.IndoorStaleAfter != time.Hour || config.BundleHistoryRoute != "daily-1-month" || config.BundleHistory != 24*time.Hour || config.ServiceName != "sample-service" {
+	if err != nil || config.IndoorStaleAfter != time.Hour || config.BundleHistory != 24*time.Hour || config.ServiceName != "sample-service" {
 		t.Fatalf("got %+v %v", config, err)
 	}
 }
