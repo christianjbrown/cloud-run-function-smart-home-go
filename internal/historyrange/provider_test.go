@@ -41,7 +41,7 @@ func value(v float64) *float64 {
 }
 
 func providerOver(reader *stubSliceReader) *DataProvider {
-	return NewDataProvider(reader, NewPathWindowParser(24*time.Hour), fixedPlanner{}, climatehistory.TwoDecimalRounder{}, insideTable, outsideTable)
+	return NewDataProvider(NewPathWindowParser(24*time.Hour), NewSliceReader(reader, fixedPlanner{}, climatehistory.TwoDecimalRounder{}, insideTable, outsideTable))
 }
 
 func TestGetDataMergesBothSidesEarliestFirst(t *testing.T) {

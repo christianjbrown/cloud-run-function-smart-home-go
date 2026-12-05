@@ -7,7 +7,7 @@ paths:
   /:
     get:
       summary: 'Get everything the smart home page shows.'
-      description: 'The latest reading of every SmartThings sensor that has one, sorted by name, with any measurement older than the configured threshold flagged stale; the current Met Office weather exactly as the weather poller stored it, with when it was fetched; and the climate history for the route named in `historyRoute`.'
+      description: 'The latest reading of every SmartThings sensor that has one, sorted by name, with any measurement older than the configured threshold flagged stale; the current Met Office weather exactly as the weather poller stored it, with when it was fetched; and the chart''s first view, in `historyRange` and, until the site moves over, as the route named in `historyRoute`.'
       operationId: getSmartHome
       responses:
         '200':
@@ -48,6 +48,10 @@ paths:
                   historyRoute: hourly-1-month
                   history:
                     - { date: '2026-07-19', hour: 9, insideMaxTemp: 24.1, insideMinTemp: 19.3, insideMinHumidity: 41.2, insideMaxHumidity: 58.7, outsideMaxTemp: 22.6, outsideMinTemp: 11.8, outsideMinHumidity: 44, outsideMaxHumidity: 89 }
+                  historyRange:
+                    sliceSeconds: 3600
+                    points:
+                      - { t: 1784455200, insideMinTemp: 19.3, insideMaxTemp: 24.1, insideMinHumidity: 41.2, insideMaxHumidity: 58.7, outsideMinTemp: 11.8, outsideMaxTemp: 22.6, outsideMinHumidity: 44, outsideMaxHumidity: 89 }
                 success: true
                 timestamp_iso8601: '2026-07-20T18:19:48+00:00'
                 timestamp_unix: 1784571588
@@ -243,6 +247,7 @@ components:
         - weatherRecordedAt
         - historyRoute
         - history
+        - historyRange
       properties:
         indoor:
           description: 'One row per sensor with a temperature or humidity, sorted by name.'
@@ -263,6 +268,10 @@ components:
           description: 'The climate history for `historyRoute`, earliest first.'
           type: array
           items: { $ref: '#/components/schemas/ClimateHistoryBucket' }
+        historyRange:
+          allOf:
+            - { $ref: '#/components/schemas/ClimateRange' }
+          description: 'The chart''s first view: the configured span (30 days by default) up to the next hour, as `/history/range/{from}/{to}` would answer it.'
       type: object
       additionalProperties: false
     IndoorDevice:
