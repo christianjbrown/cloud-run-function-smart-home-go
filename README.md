@@ -19,24 +19,10 @@ The rest of the indoor half lives next door:
 - `indoor`: every sensor's latest temperature and humidity, sorted by name, with anything older than a day flagged `stale`.
 - `weather`: the current weather exactly as the poller stored it, plus `weatherRecordedAt`, when it was fetched. Both are `null` until the poller has run.
 - `historyRange`: the chart's first view, the last 30 days up to the next hour, shaped exactly like a `/history/range` answer, so it needs no request of its own.
-- `history` and `historyRoute`: the same view the old way, kept until the site has moved over.
-
-Change the chart's range and it asks for `/history/{route}`, where the route picks a resolution and how far back to look:
-
-| Route | Resolution | Window |
-| --- | --- | --- |
-| `/history/hourly-day` | hourly | last day |
-| `/history/hourly-1-month` | hourly | last month |
-| `/history/daily-1-month` | daily | last month |
-| `/history/daily-3-month` | daily | last 3 months |
-| `/history/daily-6-month` | daily | last 6 months |
-| `/history/daily-12-month` | daily | last 12 months |
-
-Hourly stops at a month, because nobody wants 8,760 rows 🙃 Buckets are **UTC**, and the window runs from that far before *now* up to now.
 
 ### 🔍 Any window
 
-Zoom or drag on the chart and it asks for `/history/range/{from}/{to}` instead: Unix seconds, both on the hour, `to` after `from`, and no more than a year and a day apart. The hour rule means the same view always asks for the same path, so the CDN can cache it (Fastly drops query strings, which is why it's a path).
+Zoom or drag on the chart and it asks for `/history/range/{from}/{to}`: Unix seconds, both on the hour, `to` after `from`, and no more than a year and a day apart. The hour rule means the same view always asks for the same path, so the CDN can cache it (Fastly drops query strings, which is why it's a path).
 
 What comes back depends on how long the window is:
 
@@ -54,36 +40,9 @@ What comes back depends on how long the window is:
 }
 ```
 
-`sliceSeconds` is `0` for raw readings, otherwise the slice length. Slices count from the Unix epoch, so they're UTC like everything else. Inside and outside readings rarely land on the same second, so a raw point usually only has one side filled in. The envelope around `data` is the same as below.
+`sliceSeconds` is `0` for raw readings, otherwise the slice length. Slices count from the Unix epoch, so they're UTC like everything else. Inside and outside readings rarely land on the same second, so a raw point usually only has one side filled in.
 
-## 📦 A history response
-
-```json
-{
-    "data": [
-        {
-            "date": "2026-07-19",
-            "insideMaxTemp": 24.1,
-            "insideMinTemp": 19.3,
-            "insideMinHumidity": 41.2,
-            "insideMaxHumidity": 58.7,
-            "outsideMaxTemp": 22.6,
-            "outsideMinTemp": 11.8,
-            "outsideMinHumidity": 44,
-            "outsideMaxHumidity": 89
-        }
-    ],
-    "success": true,
-    "timestamp_iso8601": "2026-07-20T18:19:48+00:00",
-    "timestamp_unix": 1784571588,
-    "version": "get-smart-home-00001-abc"
-}
-```
-
-- `data` is earliest first, and left out entirely when nothing fell in the window.
-- `hour` (0 to 23, UTC) only turns up on the hourly routes.
-- The eight min/max fields are always there. A bucket only one side reported keeps `null` for the other side.
-- Everything is rounded to two decimals, exactly the way PHP 8.5's `round()` does it (checked against half a million values, because floating point is like that).
+Every response comes in the same envelope, with `success`, `timestamp_iso8601`, `timestamp_unix` and `version` (the Cloud Run revision) beside `data`. Everything is rounded to two decimals, exactly the way PHP 8.5's `round()` does it (checked against half a million values, because floating point is like that).
 
 The full contract is in [`openapi.yaml`](openapi.yaml), and the tests check real responses against it.
 
@@ -93,7 +52,6 @@ The full contract is in [`openapi.yaml`](openapi.yaml), and the tests check real
 | --- | --- | --- |
 | `CHRISTIANBROWN_DATABASE_DSN` | ✅ | Doctrine-style DSN for the database. The same secret the PHP functions read. |
 | `INDOOR_STALE_AFTER_SECONDS` | | How old an indoor reading gets before it's flagged stale. A day if you leave it out. |
-| `BUNDLE_HISTORY_ROUTE` | | Which history route `/` carries. `hourly-1-month` if you leave it out, which is the chart's default view. |
 | `HISTORY_RANGE_MAX_SECONDS` | | The longest window `/history/range` reads. A year and a day if you leave it out. |
 | `HISTORY_RANGE_RAW_MAX_SECONDS` | | The longest window it answers reading by reading. A fortnight if you leave it out. |
 | `HISTORY_RANGE_MAX_SLICES` | | How many slices a longer window gets at most. 1,000 if you leave it out. |
@@ -154,11 +112,11 @@ Dependencies are **vendored**, so Cloud Build compiles exactly what CI tested wi
 
 - `function.go` is the composition root: it reads the environment, opens the database pool and wires everything up. If that fails, every request still gets a JSON error envelope.
 - `internal/config` reads the environment, with defaults for the tunables.
-- `internal/routing` sends `/` to the bundle, `/history/range/{from}/{to}` to the range and `/history/{route}` to the history.
+- `internal/routing` sends `/` to the bundle and `/history/range/{from}/{to}` to the range.
 - `internal/bundle` puts the page's three parts together, and `internal/indoor` turns each stored sensor into a row.
-- `internal/climatehistory` has the history parts: `RoutePathParser` and `MapRouteRegistry` turn the path into a `Query`, `DataProvider` reads both tables over the window from an injected clock, and `KeyedOutputTransformer` merges the two sides, earliest first.
-- `internal/historyrange` has the range parts: `PathWindowParser` reads and checks the window, `CappedSlicePlanner` picks raw or a slice length, and `DataProvider` reads both sides and merges them on time.
-- [christianbrown-database-go](https://github.com/christianjbrown/christianbrown-database-go) does the SQL: the sensors, the current weather and the grouped `MIN`/`MAX` history and slice queries.
+- `internal/rounding` rounds every reading to two decimals the way PHP does.
+- `internal/historyrange` has the range parts: `PathWindowParser` reads and checks the window, `TrailingWindow` picks the bundle's, `CappedSlicePlanner` picks raw or a slice length, and `SliceReader` reads both sides and merges them on time.
+- [christianbrown-database-go](https://github.com/christianjbrown/christianbrown-database-go) does the SQL: the sensors, the current weather and the slice queries.
 - [cloud-run-function-lib-go](https://github.com/christianjbrown/cloud-run-function-lib-go) does the auth, CORS, caching headers and envelope.
 
 ## 📄 License

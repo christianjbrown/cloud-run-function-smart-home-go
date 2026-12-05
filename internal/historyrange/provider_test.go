@@ -9,7 +9,7 @@ import (
 	"time"
 
 	database "github.com/christianjbrown/christianbrown-database-go"
-	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/climatehistory"
+	"github.com/christianjbrown/cloud-run-function-smart-home-go/internal/rounding"
 )
 
 const (
@@ -41,7 +41,7 @@ func value(v float64) *float64 {
 }
 
 func providerOver(reader *stubSliceReader) *DataProvider {
-	return NewDataProvider(NewPathWindowParser(24*time.Hour), NewSliceReader(reader, fixedPlanner{}, climatehistory.TwoDecimalRounder{}, insideTable, outsideTable))
+	return NewDataProvider(NewPathWindowParser(24*time.Hour), NewSliceReader(reader, fixedPlanner{}, rounding.TwoDecimalRounder{}, insideTable, outsideTable))
 }
 
 func TestGetDataMergesBothSidesEarliestFirst(t *testing.T) {
