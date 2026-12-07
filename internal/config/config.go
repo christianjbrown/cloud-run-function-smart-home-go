@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	database "github.com/christianjbrown/christianbrown-database-go"
 	cloudrunfunction "github.com/christianjbrown/cloud-run-function-lib-go"
 )
 
@@ -25,6 +26,10 @@ const (
 	EnvRangeRawMaxSeconds = "HISTORY_RANGE_RAW_MAX_SECONDS"
 	// EnvRangeMaxSlices is how many slices a longer window is grouped into at most.
 	EnvRangeMaxSlices = "HISTORY_RANGE_MAX_SLICES"
+	// EnvDatabaseMaxIdleSeconds is how long a database connection may sit unused before the pool closes it.
+	EnvDatabaseMaxIdleSeconds = "DATABASE_MAX_IDLE_SECONDS"
+	// EnvDatabaseMaxLifetimeSeconds is how long a database connection may live before the pool closes it.
+	EnvDatabaseMaxLifetimeSeconds = "DATABASE_MAX_LIFETIME_SECONDS"
 
 	// DefaultIndoorStaleAfter is a day, as the SmartThings function flagged it.
 	DefaultIndoorStaleAfter = 24 * time.Hour
@@ -36,6 +41,11 @@ const (
 	DefaultRangeRawMax = 14 * 24 * time.Hour
 	// DefaultRangeMaxSlices keeps a grouped response to a thousand points or so per side.
 	DefaultRangeMaxSlices = 1000
+	// DefaultDatabaseMaxIdle retires an idle connection well before anything on the way to Cloud SQL
+	// drops it, which otherwise surfaces as "invalid connection" on the next request.
+	DefaultDatabaseMaxIdle = 5 * time.Minute
+	// DefaultDatabaseMaxLifetime renews even a busy connection every half hour.
+	DefaultDatabaseMaxLifetime = 30 * time.Minute
 
 	errorMissingEnvFormat = "%s not set or not a string"
 	errorBadSecondsFormat = "%s is not a positive whole number of seconds: %q"
@@ -45,6 +55,7 @@ const (
 // Config is everything the function is configured with.
 type Config struct {
 	DatabaseDSN      string
+	DatabasePool     database.PoolSettings
 	IndoorStaleAfter time.Duration
 	BundleHistory    time.Duration
 	Range            RangeConfig
@@ -92,12 +103,17 @@ func (t *Transformer) Transform(env cloudrunfunction.Env) (Config, error) {
 		return Config{}, err
 	}
 
+	pool, err := poolSettingsFrom(env)
+	if err != nil {
+		return Config{}, err
+	}
+
 	functionConfig, err := t.functionConfigTransformer.Transform(env)
 	if err != nil {
 		return Config{}, err
 	}
 
-	return Config{DatabaseDSN: dsn, IndoorStaleAfter: staleAfter, BundleHistory: bundleHistory, Range: rangeConfig, ServiceName: env[EnvKService], Function: functionConfig}, nil
+	return Config{DatabaseDSN: dsn, DatabasePool: pool, IndoorStaleAfter: staleAfter, BundleHistory: bundleHistory, Range: rangeConfig, ServiceName: env[EnvKService], Function: functionConfig}, nil
 }
 
 func secondsOrDefault(env cloudrunfunction.Env, key string, fallback time.Duration) (time.Duration, error) {
@@ -131,6 +147,20 @@ func rangeConfigFrom(env cloudrunfunction.Env) (RangeConfig, error) {
 	}
 
 	return RangeConfig{MaxSpan: maxSpan, RawMaxSpan: rawMaxSpan, MaxSlices: maxSlices}, nil
+}
+
+func poolSettingsFrom(env cloudrunfunction.Env) (database.PoolSettings, error) {
+	maxIdle, err := secondsOrDefault(env, EnvDatabaseMaxIdleSeconds, DefaultDatabaseMaxIdle)
+	if err != nil {
+		return database.PoolSettings{}, err
+	}
+
+	maxLifetime, err := secondsOrDefault(env, EnvDatabaseMaxLifetimeSeconds, DefaultDatabaseMaxLifetime)
+	if err != nil {
+		return database.PoolSettings{}, err
+	}
+
+	return database.PoolSettings{MaxIdleTime: maxIdle, MaxLifetime: maxLifetime}, nil
 }
 
 func countOrDefault(env cloudrunfunction.Env, key string, fallback int) (int, error) {

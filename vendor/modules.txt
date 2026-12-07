@@ -16,7 +16,7 @@ github.com/GoogleCloudPlatform/functions-framework-go/functions
 github.com/GoogleCloudPlatform/functions-framework-go/internal/events/pubsub
 github.com/GoogleCloudPlatform/functions-framework-go/internal/fftypes
 github.com/GoogleCloudPlatform/functions-framework-go/internal/registry
-# github.com/christianjbrown/christianbrown-database-go v0.0.0-20261204201447-3fa6cd970b5a
+# github.com/christianjbrown/christianbrown-database-go v0.0.0-20261207100509-410fb190cdd1
 ## explicit; go 1.27.0
 github.com/christianjbrown/christianbrown-database-go
 # github.com/christianjbrown/cloud-run-function-lib-go v0.0.0-20261110212454-7c4171e0b5ba

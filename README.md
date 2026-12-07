@@ -56,6 +56,8 @@ The full contract is in [`openapi.yaml`](openapi.yaml), and the tests check real
 | `HISTORY_RANGE_RAW_MAX_SECONDS` | | The longest window it answers reading by reading. A fortnight if you leave it out. |
 | `HISTORY_RANGE_MAX_SLICES` | | How many slices a longer window gets at most. 1,000 if you leave it out. |
 | `BUNDLE_HISTORY_SECONDS` | | How far back `historyRange` in `/` reaches. 30 days if you leave it out. |
+| `DATABASE_MAX_IDLE_SECONDS` | | How long a database connection can sit unused before it's closed. 5 minutes if you leave it out. |
+| `DATABASE_MAX_LIFETIME_SECONDS` | | How long a database connection lives at most. 30 minutes if you leave it out. |
 | `K_REVISION` | ✅ | Cloud Run sets it. Locally, set it to anything. |
 | `REQUIRED_HEADER_KEY` / `REQUIRED_HEADER_VALUE` | | Only serve requests carrying this header. |
 | `REQUIRED_ORIGIN` / `ALLOW_LOCAL_ORIGINS` | | CORS. |

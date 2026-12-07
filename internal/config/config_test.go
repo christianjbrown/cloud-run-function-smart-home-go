@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	database "github.com/christianjbrown/christianbrown-database-go"
 	cloudrunfunction "github.com/christianjbrown/cloud-run-function-lib-go"
 )
 
@@ -93,5 +94,35 @@ func TestTransformRefusesBadRangeSettings(t *testing.T) {
 	_, err := transform(cloudrunfunction.Env{EnvDatabaseDSN: "dsn", cloudrunfunction.EnvKRevision: "rev", EnvRangeMaxSlices: "many"})
 	if err == nil || err.Error() != `HISTORY_RANGE_MAX_SLICES is not a positive whole number: "many"` {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestTransformUsesThePoolDefaults(t *testing.T) {
+	config, err := transform(cloudrunfunction.Env{EnvDatabaseDSN: "dsn", cloudrunfunction.EnvKRevision: "rev"})
+	want := database.PoolSettings{MaxIdleTime: DefaultDatabaseMaxIdle, MaxLifetime: DefaultDatabaseMaxLifetime}
+	if err != nil || config.DatabasePool != want {
+		t.Fatalf("got %+v %v", config.DatabasePool, err)
+	}
+}
+
+func TestTransformReadsThePoolSettings(t *testing.T) {
+	config, err := transform(cloudrunfunction.Env{
+		EnvDatabaseDSN:                "dsn",
+		cloudrunfunction.EnvKRevision: "rev",
+		EnvDatabaseMaxIdleSeconds:     "60",
+		EnvDatabaseMaxLifetimeSeconds: "600",
+	})
+	want := database.PoolSettings{MaxIdleTime: time.Minute, MaxLifetime: 10 * time.Minute}
+	if err != nil || config.DatabasePool != want {
+		t.Fatalf("got %+v %v", config.DatabasePool, err)
+	}
+}
+
+func TestTransformRefusesBadPoolSettings(t *testing.T) {
+	for _, key := range []string{EnvDatabaseMaxIdleSeconds, EnvDatabaseMaxLifetimeSeconds} {
+		_, err := transform(cloudrunfunction.Env{EnvDatabaseDSN: "dsn", cloudrunfunction.EnvKRevision: "rev", key: "0"})
+		if err == nil || err.Error() != key+` is not a positive whole number of seconds: "0"` {
+			t.Errorf("%s: got %v", key, err)
+		}
 	}
 }
