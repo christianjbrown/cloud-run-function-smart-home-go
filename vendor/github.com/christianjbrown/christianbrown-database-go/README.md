@@ -7,7 +7,8 @@ Reads the shared `christianbrown` MySQL schema: the climate history the SmartThi
 ## 🚀 Using it
 
 ```go
-db, err := database.OpenDoctrineDSN(database.DoctrineDSNConverter{}, os.Getenv("CHRISTIANBROWN_DATABASE_DSN"))
+pool := database.PoolSettings{MaxIdleTime: 5 * time.Minute, MaxLifetime: 30 * time.Minute}
+db, err := database.OpenDoctrineDSN(database.DoctrineDSNConverter{}, os.Getenv("CHRISTIANBROWN_DATABASE_DSN"), pool)
 if err != nil {
 	return err
 }
@@ -37,6 +38,10 @@ mysql://user:password@localhost/schema?unix_socket=/cloudsql/project:region:inst
 ```
 
 A `unix_socket` wins over the host (that's how Cloud Run reaches Cloud SQL). Without one, it connects over TCP, on port 3306 unless you say otherwise.
+
+## 🏊 The pool
+
+`PoolSettings` says how long a connection may sit idle, and how long it may live at all, before the pool closes it. Set both, and keep them short. A connection that something between Cloud Run and MySQL has quietly dropped otherwise waits in the pool until a request picks it up and gets `invalid connection` for its trouble 😬 The numbers are yours to choose, so read them from your own config.
 
 ## 🗂️ What's in here
 

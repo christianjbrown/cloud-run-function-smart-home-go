@@ -47,7 +47,7 @@ func NewHandler(env cloudrunfunction.Env, errorLog io.Writer) http.Handler {
 		return cloudrunfunction.NewStartupFailureHandler(responder, nil)
 	}
 
-	db, err := database.OpenDoctrineDSN(database.DoctrineDSNConverter{}, settings.DatabaseDSN)
+	db, err := database.OpenDoctrineDSN(database.DoctrineDSNConverter{}, settings.DatabaseDSN, settings.DatabasePool)
 	if err != nil {
 		logger.Log(err)
 
