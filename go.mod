@@ -2,11 +2,11 @@ module github.com/christianjbrown/cloud-run-function-smart-home-go
 
 go 1.27.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/GoogleCloudPlatform/functions-framework-go v1.9.2
-	github.com/christianjbrown/christianbrown-database-go v0.0.0-20261207100509-410fb190cdd1
+	github.com/christianjbrown/christianbrown-database-go v0.0.0-20261212200940-17992f80a586
 	github.com/christianjbrown/cloud-run-function-lib-go v0.0.0-20261110212454-7c4171e0b5ba
 	github.com/getkin/kin-openapi v0.152.0
 )

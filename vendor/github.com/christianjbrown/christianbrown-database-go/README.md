@@ -7,7 +7,7 @@ Reads the shared `christianbrown` MySQL schema: the climate history the SmartThi
 ## 🚀 Using it
 
 ```go
-pool := database.PoolSettings{MaxIdleTime: 5 * time.Minute, MaxLifetime: 30 * time.Minute}
+pool := database.PoolSettings{MaxIdleTime: 5 * time.Minute, MaxLifetime: 30 * time.Minute, VerifyAfter: 5 * time.Second}
 db, err := database.OpenDoctrineDSN(database.DoctrineDSNConverter{}, os.Getenv("CHRISTIANBROWN_DATABASE_DSN"), pool)
 if err != nil {
 	return err
@@ -41,7 +41,11 @@ A `unix_socket` wins over the host (that's how Cloud Run reaches Cloud SQL). Wit
 
 ## 🏊 The pool
 
-`PoolSettings` says how long a connection may sit idle, and how long it may live at all, before the pool closes it. Set both, and keep them short. A connection that something between Cloud Run and MySQL has quietly dropped otherwise waits in the pool until a request picks it up and gets `invalid connection` for its trouble 😬 The numbers are yours to choose, so read them from your own config.
+`PoolSettings` says how long a connection may sit idle, and how long it may live at all, before the pool closes it. Set both, and keep them short. A connection that something between Cloud Run and MySQL has quietly dropped otherwise waits in the pool until a request picks it up and gets `invalid connection` for its trouble 😬
+
+That still leaves the sneaky case: the server hangs up on a connection *before* the idle limit, or while Cloud Run has your instance paused, and the socket looks perfectly fine from this end 🕵️ So `VerifyAfter` pings a connection before reusing it if it hasn't been drawn from the pool for that long. A failed ping means the pool bins it and opens a fresh one, before your query ever goes near it. No query is ever sent twice.
+
+The numbers are yours to choose, so read them from your own config.
 
 ## 🗂️ What's in here
 
@@ -49,6 +53,7 @@ A `unix_socket` wins over the host (that's how Cloud Run reaches Cloud SQL). Wit
 - `DailyClimateQueryBuilder` and `HourlyClimateQueryBuilder`: one grouped `MIN`/`MAX` query per table, covered by the `(recorded_at, temperature, humidity)` index.
 - `RawSliceQueryBuilder` and `GroupedSliceQueryBuilder`: every reading in a window, or its `MIN`/`MAX` per slice, on the same index.
 - `PatternTableNameValidator`: a table name goes into SQL, so it's letters, digits and underscores or nothing.
+- `VerifyingConnector`: the wrapper that does the ping-before-reuse, if you'd rather build the pool yourself.
 - `SQLClimateQueryRunner` and `SQLSliceQueryRunner`: run them and scan the rows.
 - `SQLSensorLister`: every sensor's latest temperature and humidity from `smartthings_sensors`, with when each came in.
 - `SQLCurrentWeatherReader`: the one `met_office_current` row the weather poller keeps overwriting, payload untouched, or `nil` before it has run.

@@ -76,8 +76,8 @@ func (DoctrineDSNConverter) Convert(dsn string) (*mysql.Config, error) {
 	return config, nil
 }
 
-// OpenDoctrineDSN converts the DSN and opens a pool over it, bounded by pool. Nothing connects
-// until the first query.
+// OpenDoctrineDSN converts the DSN and opens a pool over it, bounded by pool, whose connections
+// are verified before reuse after a pause. Nothing connects until the first query.
 func OpenDoctrineDSN(converter DSNConverter, dsn string, pool PoolSettings) (*sql.DB, error) {
 	config, err := converter.Convert(dsn)
 	if err != nil {
@@ -89,7 +89,7 @@ func OpenDoctrineDSN(converter DSNConverter, dsn string, pool PoolSettings) (*sq
 		return nil, fmt.Errorf(errorDSNFormat, err)
 	}
 
-	db := sql.OpenDB(connector)
+	db := sql.OpenDB(NewVerifyingConnector(connector, SystemClock{}, pool.VerifyAfter))
 	pool.ApplyTo(db)
 
 	return db, nil
