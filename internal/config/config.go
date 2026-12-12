@@ -30,6 +30,8 @@ const (
 	EnvDatabaseMaxIdleSeconds = "DATABASE_MAX_IDLE_SECONDS"
 	// EnvDatabaseMaxLifetimeSeconds is how long a database connection may live before the pool closes it.
 	EnvDatabaseMaxLifetimeSeconds = "DATABASE_MAX_LIFETIME_SECONDS"
+	// EnvDatabaseVerifyAfterSeconds is how long a database connection may go undrawn before the pool pings it ahead of reuse.
+	EnvDatabaseVerifyAfterSeconds = "DATABASE_VERIFY_AFTER_SECONDS"
 
 	// DefaultIndoorStaleAfter is a day, as the SmartThings function flagged it.
 	DefaultIndoorStaleAfter = 24 * time.Hour
@@ -46,6 +48,10 @@ const (
 	DefaultDatabaseMaxIdle = 5 * time.Minute
 	// DefaultDatabaseMaxLifetime renews even a busy connection every half hour.
 	DefaultDatabaseMaxLifetime = 30 * time.Minute
+	// DefaultDatabaseVerifyAfter pings a connection ahead of the first query of a request that comes
+	// after a pause, which is when the server may have dropped it, and leaves the queries that
+	// follow within the same request alone.
+	DefaultDatabaseVerifyAfter = 5 * time.Second
 
 	errorMissingEnvFormat = "%s not set or not a string"
 	errorBadSecondsFormat = "%s is not a positive whole number of seconds: %q"
@@ -160,7 +166,12 @@ func poolSettingsFrom(env cloudrunfunction.Env) (database.PoolSettings, error) {
 		return database.PoolSettings{}, err
 	}
 
-	return database.PoolSettings{MaxIdleTime: maxIdle, MaxLifetime: maxLifetime}, nil
+	verifyAfter, err := secondsOrDefault(env, EnvDatabaseVerifyAfterSeconds, DefaultDatabaseVerifyAfter)
+	if err != nil {
+		return database.PoolSettings{}, err
+	}
+
+	return database.PoolSettings{MaxIdleTime: maxIdle, MaxLifetime: maxLifetime, VerifyAfter: verifyAfter}, nil
 }
 
 func countOrDefault(env cloudrunfunction.Env, key string, fallback int) (int, error) {

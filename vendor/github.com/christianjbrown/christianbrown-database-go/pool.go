@@ -17,6 +17,10 @@ type PoolSettings struct {
 	MaxIdleTime time.Duration
 	// MaxLifetime closes a connection this long after it opened, however busy it is.
 	MaxLifetime time.Duration
+	// VerifyAfter pings a connection before it is reused when it was last drawn from the pool this
+	// long ago or longer, and replaces it if the ping fails. The idle limit cannot catch a session
+	// the server dropped sooner than that, or one dropped while Cloud Run had the instance paused.
+	VerifyAfter time.Duration
 }
 
 // ApplyTo sets both limits on the pool.

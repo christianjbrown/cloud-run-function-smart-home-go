@@ -99,7 +99,7 @@ func TestTransformRefusesBadRangeSettings(t *testing.T) {
 
 func TestTransformUsesThePoolDefaults(t *testing.T) {
 	config, err := transform(cloudrunfunction.Env{EnvDatabaseDSN: "dsn", cloudrunfunction.EnvKRevision: "rev"})
-	want := database.PoolSettings{MaxIdleTime: DefaultDatabaseMaxIdle, MaxLifetime: DefaultDatabaseMaxLifetime}
+	want := database.PoolSettings{MaxIdleTime: DefaultDatabaseMaxIdle, MaxLifetime: DefaultDatabaseMaxLifetime, VerifyAfter: DefaultDatabaseVerifyAfter}
 	if err != nil || config.DatabasePool != want {
 		t.Fatalf("got %+v %v", config.DatabasePool, err)
 	}
@@ -111,15 +111,16 @@ func TestTransformReadsThePoolSettings(t *testing.T) {
 		cloudrunfunction.EnvKRevision: "rev",
 		EnvDatabaseMaxIdleSeconds:     "60",
 		EnvDatabaseMaxLifetimeSeconds: "600",
+		EnvDatabaseVerifyAfterSeconds: "2",
 	})
-	want := database.PoolSettings{MaxIdleTime: time.Minute, MaxLifetime: 10 * time.Minute}
+	want := database.PoolSettings{MaxIdleTime: time.Minute, MaxLifetime: 10 * time.Minute, VerifyAfter: 2 * time.Second}
 	if err != nil || config.DatabasePool != want {
 		t.Fatalf("got %+v %v", config.DatabasePool, err)
 	}
 }
 
 func TestTransformRefusesBadPoolSettings(t *testing.T) {
-	for _, key := range []string{EnvDatabaseMaxIdleSeconds, EnvDatabaseMaxLifetimeSeconds} {
+	for _, key := range []string{EnvDatabaseMaxIdleSeconds, EnvDatabaseMaxLifetimeSeconds, EnvDatabaseVerifyAfterSeconds} {
 		_, err := transform(cloudrunfunction.Env{EnvDatabaseDSN: "dsn", cloudrunfunction.EnvKRevision: "rev", key: "0"})
 		if err == nil || err.Error() != key+` is not a positive whole number of seconds: "0"` {
 			t.Errorf("%s: got %v", key, err)
